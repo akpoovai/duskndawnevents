@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { businessDetails, contact } from "../content/site";
+import { businessDetails, contact } from "../../content/site";
 
 export const metadata: Metadata = {
   title: "Privacy Policy | Dusk & Dawn Events",

@@ -1,0 +1,182 @@
+"use client";
+
+import { useMemo, useRef, useState } from "react";
+
+type Call = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
+
+type Item = {
+  id: string;
+  file: File;
+  progress: number;
+  status: "queued" | "uploading" | "done" | "failed" | "cancelled";
+  error?: string;
+  assetId?: string;
+  idempotencyKey: string;
+};
+
+const TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  heic: "image/heic",
+  heif: "image/heif",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+};
+
+function contentType(file: File) {
+  if (file.type && Object.values(TYPES).includes(file.type)) return file.type;
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return TYPES[ext] ?? file.type;
+}
+
+function putFile(url: string, body: Blob, type: string, onProgress: (loaded: number) => void, signal: { aborted: boolean; abort: () => void }) {
+  return new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    signal.abort = () => xhr.abort();
+    xhr.open("PUT", url);
+    xhr.setRequestHeader("content-type", type);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.getResponseHeader("etag") ?? "");
+      else reject(new Error("Upload failed."));
+    };
+    xhr.onerror = () => reject(new Error("Network error."));
+    xhr.onabort = () => reject(new Error("Cancelled."));
+    xhr.send(body);
+  });
+}
+
+export function Uploader({ eventId, call, onUploaded }: { eventId: string; call: Call; onUploaded: () => void }) {
+  const [items, setItems] = useState<Item[]>([]);
+  const stops = useRef(new Map<string, { aborted: boolean; abort: () => void }>());
+
+  const overall = useMemo(() => {
+    if (!items.length) return 0;
+    return Math.round(items.reduce((sum, item) => sum + item.progress, 0) / items.length);
+  }, [items]);
+
+  function addFiles(files: FileList | File[]) {
+    const next = Array.from(files).map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      progress: 0,
+      status: "queued" as const,
+      idempotencyKey: crypto.randomUUID(),
+    }));
+    setItems((current) => [...current, ...next]);
+    next.forEach((item) => void upload(item));
+  }
+
+  async function upload(item: Item, resumed = false) {
+    const type = contentType(item.file);
+    const stop = { aborted: false, abort: () => undefined };
+    stops.current.set(item.id, stop);
+    setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "uploading", error: undefined } : entry)));
+    try {
+      const started = await call("/api/uploads", {
+        method: "POST",
+        body: JSON.stringify({
+          eventId,
+          idempotencyKey: item.idempotencyKey,
+          contentType: type,
+          contentLength: item.file.size,
+          filename: item.file.name,
+        }),
+      });
+      if (typeof started.assetId === "string") {
+        item.assetId = started.assetId;
+        setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, assetId: started.assetId as string } : entry)));
+      }
+      if (stop.aborted) return;
+      if (!resumed && (started.status === "failed" || started.status === "aborted" || (started.mode === "single" && typeof started.url !== "string"))) {
+        return upload({ ...item, idempotencyKey: crypto.randomUUID(), assetId: undefined, progress: 0 }, true);
+      }
+      if (started.mode === "single" && typeof started.url === "string") {
+        await putFile(started.url, item.file, type, (loaded) => updateProgress(item.id, loaded / item.file.size), stop);
+      } else if (started.mode === "multipart") {
+        const partSize = Number(started.partSize);
+        const partCount = Number(started.partCount);
+        const parts: { partNumber: number; etag: string }[] = [];
+        for (let index = 0; index < partCount; index += 25) {
+          const partNumbers = Array.from({ length: Math.min(25, partCount - index) }, (_, offset) => index + offset + 1);
+          const signed = await call(`/api/uploads/${started.assetId}/parts`, {
+            method: "POST",
+            body: JSON.stringify({ partNumbers }),
+          });
+          const signedParts = signed.parts as { partNumber: number; url: string }[];
+          for (const part of signedParts) {
+            const start = (part.partNumber - 1) * partSize;
+            const slice = item.file.slice(start, Math.min(start + partSize, item.file.size));
+            const etag = await putFile(part.url, slice, type, (loaded) => updateProgress(item.id, (start + loaded) / item.file.size), stop);
+            parts.push({ partNumber: part.partNumber, etag });
+          }
+        }
+        await call(`/api/uploads/${started.assetId}/complete`, { method: "POST", body: JSON.stringify({ parts }) });
+      } else {
+        throw new Error("This upload can no longer continue.");
+      }
+      if (started.mode === "single") {
+        await call(`/api/uploads/${started.assetId}/complete`, { method: "POST", body: "{}" });
+      }
+      setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "done", progress: 1 } : entry)));
+      onUploaded();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Upload failed.";
+      setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: message === "Cancelled." ? "cancelled" : "failed", error: message } : entry)));
+    }
+  }
+
+  function updateProgress(id: string, progress: number) {
+    setItems((current) => current.map((entry) => (entry.id === id ? { ...entry, progress } : entry)));
+  }
+
+  async function cancel(item: Item) {
+    stops.current.get(item.id)?.abort();
+    if (item.assetId) await call(`/api/uploads/${item.assetId}/abort`, { method: "POST" }).catch(() => undefined);
+    setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "cancelled" } : entry)));
+  }
+
+  return (
+    <section className="panel-section">
+      <p className="panel-kicker">Upload</p>
+      <div
+        className="drop"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          addFiles(event.dataTransfer.files);
+        }}
+      >
+        <p>Drop photographs or films here</p>
+        <label className="panel-button">
+          Browse files
+          <input className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/quicktime,.mov" onChange={(event) => event.target.files && addFiles(event.target.files)} />
+        </label>
+      </div>
+      {items.length > 0 && (
+        <div className="progress" aria-label="Overall upload progress">
+          <span style={{ width: `${overall * 100}%` }} />
+        </div>
+      )}
+      <div className="panel-list">
+        {items.map((item) => (
+          <article key={item.id}>
+            <div>
+              <strong>{item.file.name}</strong>
+              <p className="panel-status">{item.status} · {Math.round(item.progress * 100)}%</p>
+              {item.error && <p className="panel-error">{item.error}</p>}
+            </div>
+            <div>
+              {item.status === "failed" && <button className="panel-button-quiet" onClick={() => upload(item)}>Retry</button>}
+              {item.status === "uploading" && <button className="panel-button-quiet" onClick={() => cancel(item)}>Cancel</button>}
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

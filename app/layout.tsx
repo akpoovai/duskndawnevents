@@ -1,11 +1,6 @@
 import type { Metadata } from "next";
 import { Cormorant_Garamond, Lato, Spectral } from "next/font/google";
-import { FloatingContact } from "./components/floating-contact";
-import { SiteFooter } from "./components/home-sections";
-import { SiteHeader } from "./components/site-header";
 import "./globals.css";
-import "./home.css";
-import "./pages.css";
 
 const display = Cormorant_Garamond({
   subsets: ["latin"],
@@ -38,14 +33,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${display.variable} ${spectral.variable} ${lato.variable} h-full antialiased`}>
-      <body className="min-h-full">
-        <div className="site">
-          <SiteHeader />
-          {children}
-          <SiteFooter />
-          <FloatingContact />
-        </div>
-      </body>
+      <body className="min-h-full">{children}</body>
     </html>
   );
 }

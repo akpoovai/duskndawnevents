@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import { EnquiryForm } from "../components/enquiry-form";
-import { connect, contact } from "../content/site";
+import { EnquiryForm } from "../../components/enquiry-form";
+import { connect, contact } from "../../content/site";
 
 export const metadata: Metadata = {
   title: "Contact | Dusk & Dawn Events",

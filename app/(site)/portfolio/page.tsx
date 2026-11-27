@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { portfolioCategories } from "../content/site";
+import { portfolioCategories } from "../../content/site";
 
 export const metadata: Metadata = {
   title: "Portfolio | Dusk & Dawn Events",

@@ -3,8 +3,8 @@ import {
   ConnectSection,
   TestimonialsSection,
   WorksSection,
-} from "./components/home-sections";
-import { HeroSlider } from "./components/hero-slider";
+} from "../components/home-sections";
+import { HeroSlider } from "../components/hero-slider";
 
 export default function Home() {
   return (

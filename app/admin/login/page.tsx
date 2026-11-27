@@ -1,0 +1,46 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { FormEvent, useState } from "react";
+import { signInPortal } from "../../components/panel/portal";
+import "../../panel.css";
+
+export default function AdminLoginPage() {
+  const router = useRouter();
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setPending(true);
+    setError("");
+    try {
+      await signInPortal(String(form.get("email") ?? ""), String(form.get("password") ?? ""), "staff");
+      router.replace("/admin");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Sign in failed.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="panel panel-auth">
+      <form className="panel-card" onSubmit={submit}>
+        <p className="panel-kicker">Dusk & Dawn Events</p>
+        <h1>Staff login</h1>
+        <label>
+          Email
+          <input name="email" type="email" autoComplete="username" required />
+        </label>
+        <label>
+          Password
+          <input name="password" type="password" autoComplete="current-password" required />
+        </label>
+        {error && <p className="panel-error">{error}</p>}
+        <button className="panel-button" disabled={pending}>{pending ? "Signing in…" : "Enter studio"}</button>
+      </form>
+    </main>
+  );
+}
