@@ -2,5 +2,6 @@ import { clientGallery, handlePlatform } from "../../../../lib/platform";
 
 export async function GET(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(() => clientGallery(request, eventId));
+  const subGalleryId = new URL(request.url).searchParams.get("subGalleryId") ?? undefined;
+  return handlePlatform(() => clientGallery(request, eventId, subGalleryId || undefined));
 }

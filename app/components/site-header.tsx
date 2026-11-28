@@ -5,6 +5,11 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { logo, navLeft, navRight, type NavItem } from "../content/site";
 
+const portalLinks = [
+  { label: "Client Login", href: "/client/login" },
+  { label: "Admin", href: "/admin/login" },
+];
+
 function DesktopNav({ items, align }: { items: NavItem[]; align: "left" | "right" }) {
   return (
     <nav className={`desktop-nav desktop-nav--${align}`} aria-label={align === "left" ? "Primary" : "Secondary"}>
@@ -32,6 +37,15 @@ function DesktopNav({ items, align }: { items: NavItem[]; align: "left" | "right
             ) : null}
           </li>
         ))}
+        {align === "right"
+          ? portalLinks.map((item) => (
+              <li key={item.href} className="nav-item">
+                <Link className="nav-link nav-link--quiet" href={item.href}>
+                  {item.label}
+                </Link>
+              </li>
+            ))
+          : null}
       </ul>
     </nav>
   );
@@ -138,6 +152,13 @@ export function SiteHeader() {
                   {item.label}
                 </Link>
               )}
+            </li>
+          ))}
+          {portalLinks.map((item) => (
+            <li key={item.href}>
+              <Link className="mobile-link mobile-link--quiet" href={item.href} onClick={() => setOpen(false)}>
+                {item.label}
+              </Link>
             </li>
           ))}
         </ul>

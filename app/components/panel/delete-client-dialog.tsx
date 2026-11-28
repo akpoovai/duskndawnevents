@@ -1,0 +1,63 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+
+export function DeleteClientDialog({
+  clientName,
+  onCancel,
+  onConfirm,
+}: {
+  clientName: string;
+  onCancel: () => void;
+  onConfirm: (payload: { confirmName: string; recordStatus: "completed" | "album_issued" }) => Promise<void>;
+}) {
+  const [confirmName, setConfirmName] = useState("");
+  const [recordStatus, setRecordStatus] = useState<"completed" | "album_issued">("completed");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await onConfirm({ confirmName, recordStatus });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Deletion failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="dialog">
+      <form className="panel-card panel-card--danger" onSubmit={submit}>
+        <h2>Permanently delete client</h2>
+        <p>
+          This removes the client login, all galleries, media in Cloudflare R2, and active Firestore data. A lightweight record is saved in
+          Client Records and kept permanently.
+        </p>
+        <label>
+          Archive status
+          <select value={recordStatus} onChange={(e) => setRecordStatus(e.target.value as "completed" | "album_issued")}>
+            <option value="completed">Completed</option>
+            <option value="album_issued">Album issued</option>
+          </select>
+        </label>
+        <label>
+          Type <strong>{clientName}</strong> to confirm
+          <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} autoComplete="off" required />
+        </label>
+        {error && <p className="panel-error">{error}</p>}
+        <div className="dialog-actions">
+          <button className="panel-button panel-button--danger" type="submit" disabled={busy}>
+            Delete permanently
+          </button>
+          <button className="panel-button-quiet" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

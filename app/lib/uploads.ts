@@ -62,6 +62,7 @@ type AssetRecord = {
   completedAt: number | null;
   expiresAt: number;
   failureCode: string | null;
+  subGalleryId: string;
 };
 
 export class UploadRequestError extends Error {
@@ -204,6 +205,8 @@ function parseInitBody(body: unknown) {
   const idempotencyKey = record.idempotencyKey;
   const contentType = typeof record.contentType === "string" ? record.contentType.split(";")[0].trim().toLowerCase() : "";
   const contentLength = record.contentLength;
+  const subGalleryId =
+    typeof record.subGalleryId === "string" && ID_PATTERN.test(record.subGalleryId) ? record.subGalleryId : "main";
   if (typeof eventId !== "string" || !ID_PATTERN.test(eventId)) {
     throw new InvalidEventIdError();
   }
@@ -227,6 +230,7 @@ function parseInitBody(body: unknown) {
     contentLength,
     filename: displayFilename(record.filename),
     fileType,
+    subGalleryId,
   };
 }
 
@@ -253,6 +257,7 @@ async function reserveAsset(
     contentLength: number;
     filename: string;
     fileType: FileType;
+    subGalleryId: string;
   },
 ) {
   const idempotencyRef = adminDb
@@ -296,6 +301,7 @@ async function reserveAsset(
       partSize: mode === "multipart" ? PART_SIZE : null,
       partCount: mode === "multipart" ? Math.ceil(input.contentLength / PART_SIZE) : null,
       originalFilename: input.filename,
+      subGalleryId: input.subGalleryId,
       createdBy: uid,
       idempotencyKey: input.idempotencyKey,
       createdAt: now,
@@ -743,6 +749,7 @@ function parseAsset(data: FirebaseFirestore.DocumentData | undefined, eventId: s
     completedAt,
     expiresAt,
     failureCode,
+    subGalleryId: typeof data.subGalleryId === "string" ? data.subGalleryId : "main",
   };
 }
 

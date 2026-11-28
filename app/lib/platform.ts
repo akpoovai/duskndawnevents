@@ -7,12 +7,17 @@ import { FieldValue } from "firebase-admin/firestore";
 import { ForbiddenError, InvalidEventIdError, requireAuthenticatedUser, UnauthorizedError } from "./auth-server";
 import { adminAuth, adminDb } from "./firebase-admin";
 import { r2BucketName, r2Client } from "./r2";
+import { logActivity, listClientActivity } from "./studio/activity";
+import { type EventStatus, normalizeEventStatus, PAYMENT_STATUSES } from "./studio/constants";
+import { ensureDefaultSubGallery, foldersForClientPortal, listSubGalleries } from "./studio/sub-galleries";
+import { getOrCreateAlbum } from "./studio/albums";
+import { listEventPayments } from "./studio/payments";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ROLES = ["photographer", "videographer", "drone", "assistant", "other"] as const;
-const STATUSES = ["pending", "confirmed", "completed", "cancelled"] as const;
+const STATUSES = ["enquiry", "quotation_sent", "follow_up", "booking_confirmed", "advance_paid", "upcoming", "event_completed", "photos_uploaded", "client_selection", "selection_completed", "album_design", "client_approval", "printing", "final_delivery", "closed", "cancelled", "pending", "confirmed", "completed"] as const;
 
 export class PlatformError extends Error {
   readonly status: number;
@@ -24,23 +29,35 @@ export class PlatformError extends Error {
   }
 }
 
-export type BookingStatus = (typeof STATUSES)[number];
+export type BookingStatus = EventStatus;
 
 export type StudioEvent = {
   id: string;
   clientId: string;
   clientName: string;
+  parentEventId: string | null;
   name: string;
   type: string;
   date: string;
   startTime: string;
+  endTime: string;
+  venue: string;
   location: string;
   contactPhone: string;
   notes: string;
+  internalNotes: string;
   status: BookingStatus;
   totalAmount: number;
   advancePayment: number;
+  amountPaid: number;
+  paymentStatus: (typeof PAYMENT_STATUSES)[number];
   pendingBalance: number;
+  galleryExpiryDate: string;
+  videoExpiryDate: string;
+  watermarkEnabled: boolean;
+  allowGalleryZip: boolean;
+  allowVideoDownloads: boolean;
+  archived: boolean;
   team: { role: string; name: string }[];
   selectionLimit: number;
   selectionEnabled: boolean;
@@ -51,17 +68,29 @@ export type StudioEvent = {
   selectionDeadline: string;
   selectionCount: number;
   mediaCount: number;
+  downloadLimit: number;
+  downloadCount: number;
   createdAt: number;
   updatedAt: number;
 };
 
 export type ClientProfile = {
   id: string;
+  bookingId: string;
   name: string;
   email: string;
   phone: string;
+  address: string;
+  brideName: string;
+  groomName: string;
+  bridePhone: string;
+  groomPhone: string;
   notes: string;
+  internalNotes: string;
   status: "active" | "inactive";
+  galleryStatus: "ongoing_selection" | "album_issued";
+  archived: boolean;
+  profilePhotoKey: string | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -69,12 +98,14 @@ export type ClientProfile = {
 type MediaItem = {
   assetId: string;
   eventId: string;
+  subGalleryId: string;
   filename: string;
   contentType: string;
   size: number;
   status: string;
   createdAt: number;
   selected: boolean;
+  favourite: boolean;
 };
 
 function json(data: unknown, status = 200) {
@@ -126,7 +157,7 @@ export async function currentSession(request: Request) {
   };
 }
 
-async function requireStaff(request: Request) {
+export async function requireStaff(request: Request) {
   const session = await currentSession(request);
   if (session.role !== "staff") throw new ForbiddenError("Active staff access is required.");
   return session;
@@ -173,10 +204,12 @@ function timeValue(value: unknown) {
 }
 
 function statusValue(value: unknown): BookingStatus {
-  if (typeof value !== "string" || !STATUSES.includes(value as BookingStatus)) {
+  if (typeof value !== "string") throw new PlatformError(400, "A valid booking status is required.");
+  const normalized = normalizeEventStatus(value);
+  if (!STATUSES.includes(normalized as (typeof STATUSES)[number]) && !STATUSES.includes(value as (typeof STATUSES)[number])) {
     throw new PlatformError(400, "A valid booking status is required.");
   }
-  return value as BookingStatus;
+  return normalized;
 }
 
 function teamValue(value: unknown) {
@@ -206,22 +239,36 @@ function flag(value: unknown, fallback: boolean) {
 
 function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEvent {
   const totalAmount = Number(data.totalAmount ?? 0);
-  const advancePayment = Number(data.advancePayment ?? 0);
+  const amountPaid = Number(data.amountPaid ?? data.advancePayment ?? 0);
+  const advancePayment = amountPaid;
+  const paymentStatus = PAYMENT_STATUSES.includes(data.paymentStatus) ? data.paymentStatus : amountPaid <= 0 ? "pending" : amountPaid >= totalAmount ? "paid" : "partially_paid";
   return {
     id,
     clientId: String(data.clientId ?? ""),
     clientName: String(data.clientName ?? ""),
+    parentEventId: data.parentEventId ? String(data.parentEventId) : null,
     name: String(data.name ?? ""),
     type: String(data.type ?? ""),
     date: String(data.date ?? ""),
     startTime: String(data.startTime ?? ""),
+    endTime: String(data.endTime ?? ""),
+    venue: String(data.venue ?? ""),
     location: String(data.location ?? ""),
     contactPhone: String(data.contactPhone ?? ""),
     notes: String(data.notes ?? ""),
-    status: STATUSES.includes(data.status) ? data.status : "pending",
+    internalNotes: String(data.internalNotes ?? ""),
+    status: normalizeEventStatus(data.status),
     totalAmount,
     advancePayment,
-    pendingBalance: Math.max(0, Math.round((totalAmount - advancePayment) * 100) / 100),
+    amountPaid,
+    paymentStatus,
+    pendingBalance: Math.max(0, Math.round((totalAmount - amountPaid) * 100) / 100),
+    galleryExpiryDate: String(data.galleryExpiryDate ?? ""),
+    videoExpiryDate: String(data.videoExpiryDate ?? ""),
+    watermarkEnabled: data.watermarkEnabled === true,
+    allowGalleryZip: data.allowGalleryZip === true,
+    allowVideoDownloads: data.allowVideoDownloads === true,
+    archived: data.archived === true,
     team: Array.isArray(data.team) ? data.team : [],
     selectionLimit: Number(data.selectionLimit ?? 50),
     selectionEnabled: data.selectionEnabled !== false,
@@ -232,6 +279,8 @@ function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEven
     selectionDeadline: String(data.selectionDeadline ?? ""),
     selectionCount: Number(data.selectionCount ?? 0),
     mediaCount: Number(data.mediaCount ?? 0),
+    downloadLimit: Number(data.downloadLimit ?? 0),
+    downloadCount: Number(data.downloadCount ?? 0),
     createdAt: Number(data.createdAt ?? 0),
     updatedAt: Number(data.updatedAt ?? 0),
   };
@@ -240,17 +289,27 @@ function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEven
 function clientFrom(id: string, data: FirebaseFirestore.DocumentData): ClientProfile {
   return {
     id,
+    bookingId: String(data.bookingId ?? id.slice(0, 8).toUpperCase()),
     name: String(data.name ?? ""),
     email: String(data.email ?? ""),
     phone: String(data.phone ?? ""),
+    address: String(data.address ?? ""),
+    brideName: String(data.brideName ?? ""),
+    groomName: String(data.groomName ?? ""),
+    bridePhone: String(data.bridePhone ?? ""),
+    groomPhone: String(data.groomPhone ?? ""),
     notes: String(data.notes ?? ""),
+    internalNotes: String(data.internalNotes ?? ""),
     status: data.status === "inactive" ? "inactive" : "active",
+    galleryStatus: data.galleryStatus === "album_issued" ? "album_issued" : "ongoing_selection",
+    archived: data.archived === true,
+    profilePhotoKey: data.profilePhotoKey ? String(data.profilePhotoKey) : null,
     createdAt: Number(data.createdAt ?? 0),
     updatedAt: Number(data.updatedAt ?? 0),
   };
 }
 
-async function listEvents() {
+export async function listEvents() {
   const snapshot = await adminDb.collection("events").get();
   return snapshot.docs.map((doc) => eventFrom(doc.id, doc.data())).sort((a, b) => a.date.localeCompare(b.date) || b.createdAt - a.createdAt);
 }
@@ -265,23 +324,43 @@ function todayKey() {
 }
 
 export async function dashboard(request: Request) {
-  await requireStaff(request);
-  const [clients, events] = await Promise.all([listClients(), listEvents()]);
+  const staff = await requireStaff(request);
+  const [clients, events, enquiriesSnap] = await Promise.all([
+    listClients(),
+    listEvents(),
+    adminDb.collection("enquiries").where("status", "==", "new").get(),
+  ]);
   const today = todayKey();
-  const active = events.filter((event) => event.status !== "cancelled");
+  const active = events.filter((event) => event.status !== "cancelled" && !event.archived);
+  const revenue = events.reduce((sum, event) => sum + event.totalAmount, 0);
+  const collected = events.reduce((sum, event) => sum + event.amountPaid, 0);
+  const photosUploaded = events.reduce((sum, event) => sum + event.mediaCount, 0);
   return {
     totalClients: clients.length,
     totalEvents: events.length,
-    upcoming: active.filter((event) => event.date >= today && event.status !== "completed").length,
-    pending: events.filter((event) => event.status === "pending").length,
-    confirmed: events.filter((event) => event.status === "confirmed").length,
-    completed: events.filter((event) => event.status === "completed").length,
+    newEnquiries: enquiriesSnap.size,
+    quotationSent: events.filter((event) => event.status === "quotation_sent").length,
+    confirmedBookings: events.filter((event) => event.status === "booking_confirmed" || event.status === "confirmed").length,
+    upcoming: active.filter((event) => event.date >= today && !["event_completed", "completed", "closed", "final_delivery"].includes(event.status)).length,
+    pending: events.filter((event) => ["enquiry", "pending", "follow_up"].includes(event.status)).length,
+    confirmed: events.filter((event) => event.status === "booking_confirmed" || event.status === "confirmed").length,
+    completed: events.filter((event) => ["event_completed", "completed", "closed", "final_delivery"].includes(event.status)).length,
     cancelled: events.filter((event) => event.status === "cancelled").length,
     galleries: events.filter((event) => event.mediaCount > 0).length,
+    photosUploaded,
     selectionsComplete: events.filter((event) => event.selectionsLocked).length,
     pendingSelections: events.filter((event) => event.selectionEnabled && !event.selectionsLocked && event.mediaCount > 0).length,
+    pendingPayments: events.filter((event) => event.paymentStatus !== "paid" && event.totalAmount > 0).length,
+    totalRevenue: Math.round(revenue * 100) / 100,
+    amountCollected: Math.round(collected * 100) / 100,
+    outstandingBalance: Math.round(Math.max(0, revenue - collected) * 100) / 100,
+    albumPendingApproval: events.filter((event) => event.status === "client_approval").length,
     recentClients: clients.slice(0, 6),
-    upcomingEvents: active.filter((event) => event.date >= today && event.status !== "completed").slice(0, 6),
+    upcomingEvents: active.filter((event) => event.date >= today && !["event_completed", "completed", "closed"].includes(event.status)).slice(0, 6),
+    recentActivity: (
+      await adminDb.collection("activityLogs").orderBy("createdAt", "desc").limit(8).get()
+    ).docs.map((doc) => ({ id: doc.id, ...doc.data() })),
+    staffName: staff.name,
   };
 }
 
@@ -290,11 +369,13 @@ export async function getClients(request: Request, search: string) {
   const needle = search.trim().toLowerCase();
   const clients = await listClients();
   if (!needle) return clients;
-  return clients.filter((client) => `${client.name} ${client.email} ${client.phone}`.toLowerCase().includes(needle));
+  return clients.filter((client) =>
+    `${client.name} ${client.email} ${client.phone} ${client.bookingId} ${client.id} ${client.brideName} ${client.groomName} ${client.address}`.toLowerCase().includes(needle),
+  );
 }
 
 export async function createClient(request: Request, body: unknown) {
-  await requireStaff(request);
+  const staff = await requireStaff(request);
   if (!body || typeof body !== "object") throw new PlatformError(400, "Client details are required.");
   const record = body as Record<string, unknown>;
   const name = text(record.name, "Client name");
@@ -302,15 +383,39 @@ export async function createClient(request: Request, body: unknown) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new PlatformError(400, "A valid email is required.");
   const phone = optionalText(record.phone, 40);
   const notes = optionalText(record.notes);
+  const internalNotes = optionalText(record.internalNotes);
+  const address = optionalText(record.address, 500);
+  const brideName = optionalText(record.brideName, 120);
+  const groomName = optionalText(record.groomName, 120);
+  const bridePhone = optionalText(record.bridePhone, 40);
+  const groomPhone = optionalText(record.groomPhone, 40);
+  const bookingId = `DD-${Date.now().toString(36).toUpperCase()}`;
   const password = randomBytes(9).toString("base64url");
   let uid = "";
   try {
     const created = await adminAuth.createUser({ email, password, displayName: name });
     uid = created.uid;
     const now = Date.now();
-    const profile = { name, email, phone, notes, status: "active", createdAt: now, updatedAt: now };
+    const profile = {
+      name,
+      email,
+      phone,
+      address,
+      brideName,
+      groomName,
+      bridePhone,
+      groomPhone,
+      notes,
+      internalNotes,
+      bookingId,
+      status: "active",
+      galleryStatus: "ongoing_selection",
+      createdAt: now,
+      updatedAt: now,
+    };
     await adminDb.collection("users").doc(uid).set({ role: "client", status: "active", name, email, createdAt: now });
     await adminDb.collection("clients").doc(uid).set(profile);
+    await logActivity({ type: "client_created", clientId: uid, actorUid: staff.uid, actorRole: "staff" });
     return { client: clientFrom(uid, profile), temporaryPassword: password };
   } catch (error) {
     if (uid) await adminAuth.deleteUser(uid).catch(() => undefined);
@@ -326,7 +431,8 @@ export async function getClient(request: Request, clientId: string) {
   const snapshot = await adminDb.collection("clients").doc(clientId).get();
   if (!snapshot.exists) throw new PlatformError(404, "Client was not found.");
   const events = (await listEvents()).filter((event) => event.clientId === clientId);
-  return { client: clientFrom(clientId, snapshot.data() ?? {}), events };
+  const activity = await listClientActivity(clientId, 40);
+  return { client: clientFrom(clientId, snapshot.data() ?? {}), events, activity };
 }
 
 export async function updateClient(request: Request, clientId: string, body: unknown) {
@@ -340,7 +446,13 @@ export async function updateClient(request: Request, clientId: string, body: unk
   const name = text(record.name ?? current.name, "Client name");
   const email = text(record.email ?? current.email, "Email").toLowerCase();
   const phone = optionalText(record.phone ?? current.phone, 40);
+  const address = optionalText(record.address ?? current.address, 500);
+  const brideName = optionalText(record.brideName ?? current.brideName, 120);
+  const groomName = optionalText(record.groomName ?? current.groomName, 120);
+  const bridePhone = optionalText(record.bridePhone ?? current.bridePhone, 40);
+  const groomPhone = optionalText(record.groomPhone ?? current.groomPhone, 40);
   const notes = optionalText(record.notes ?? current.notes);
+  const internalNotes = optionalText(record.internalNotes ?? current.internalNotes);
   const status = record.status === "inactive" ? "inactive" : "active";
   try {
     await adminAuth.updateUser(clientId, { email, displayName: name, disabled: status === "inactive" });
@@ -350,13 +462,40 @@ export async function updateClient(request: Request, clientId: string, body: unk
     throw new PlatformError(400, "The client account could not be updated.");
   }
   const updatedAt = Date.now();
-  await adminDb.collection("clients").doc(clientId).update({ name, email, phone, notes, status, updatedAt });
+  await adminDb.collection("clients").doc(clientId).update({
+    name,
+    email,
+    phone,
+    address,
+    brideName,
+    groomName,
+    bridePhone,
+    groomPhone,
+    notes,
+    internalNotes,
+    status,
+    updatedAt,
+  });
   await adminDb.collection("users").doc(clientId).set({ role: "client", status, name, email }, { merge: true });
   if (name !== current.name) {
     const events = await adminDb.collection("events").where("clientId", "==", clientId).get();
     await Promise.all(events.docs.map((doc) => doc.ref.update({ clientName: name, updatedAt })));
   }
-  return clientFrom(clientId, { ...current, name, email, phone, notes, status, updatedAt });
+  return clientFrom(clientId, {
+    ...current,
+    name,
+    email,
+    phone,
+    address,
+    brideName,
+    groomName,
+    bridePhone,
+    groomPhone,
+    notes,
+    internalNotes,
+    status,
+    updatedAt,
+  });
 }
 
 function eventInput(body: unknown, current?: StudioEvent) {
@@ -368,24 +507,43 @@ function eventInput(body: unknown, current?: StudioEvent) {
   const selectionLimit = limitValue(record.selectionLimit ?? current?.selectionLimit ?? 50);
   return {
     clientId: text(record.clientId ?? current?.clientId, "Client", 128),
+    parentEventId: record.parentEventId === null ? null : optionalText(record.parentEventId ?? current?.parentEventId ?? "", 128) || null,
     name: text(record.name ?? current?.name, "Event name"),
     type: text(record.type ?? current?.type, "Event type"),
     date: dateValue(record.date ?? current?.date),
     startTime: timeValue(record.startTime ?? current?.startTime ?? ""),
+    endTime: timeValue(record.endTime ?? current?.endTime ?? ""),
+    venue: optionalText(record.venue ?? current?.venue, 240),
     location: optionalText(record.location ?? current?.location, 240),
     contactPhone: optionalText(record.contactPhone ?? current?.contactPhone, 40),
     notes: optionalText(record.notes ?? current?.notes),
-    status: statusValue(record.status ?? current?.status ?? "pending"),
+    internalNotes: optionalText(record.internalNotes ?? current?.internalNotes),
+    status: statusValue(record.status ?? current?.status ?? "enquiry"),
     totalAmount,
     advancePayment,
     pendingBalance: Math.round((totalAmount - advancePayment) * 100) / 100,
+    galleryExpiryDate: record.galleryExpiryDate === "" || record.galleryExpiryDate === undefined ? current?.galleryExpiryDate ?? "" : dateValue(record.galleryExpiryDate),
+    videoExpiryDate: record.videoExpiryDate === "" || record.videoExpiryDate === undefined ? current?.videoExpiryDate ?? "" : dateValue(record.videoExpiryDate),
+    watermarkEnabled: flag(record.watermarkEnabled, current?.watermarkEnabled ?? false),
+    allowGalleryZip: flag(record.allowGalleryZip, current?.allowGalleryZip ?? false),
+    allowVideoDownloads: flag(record.allowVideoDownloads, current?.allowVideoDownloads ?? false),
+    archived: flag(record.archived, current?.archived ?? false),
     team: teamValue(record.team ?? current?.team ?? []),
     selectionLimit,
     selectionEnabled: flag(record.selectionEnabled, current?.selectionEnabled ?? true),
     downloadsEnabled: flag(record.downloadsEnabled, current?.downloadsEnabled ?? false),
     selectionsLocked: flag(record.selectionsLocked, current?.selectionsLocked ?? false),
     selectionDeadline: record.selectionDeadline === "" || record.selectionDeadline === undefined ? current?.selectionDeadline ?? "" : dateValue(record.selectionDeadline),
+    downloadLimit: downloadLimitValue(record.downloadLimit, current?.downloadLimit ?? 0),
   };
+}
+
+function downloadLimitValue(value: unknown, fallback: number) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 50_000) {
+    throw new PlatformError(400, "Download limit must be between 0 and 50000 (0 = unlimited).");
+  }
+  return value;
 }
 
 async function ensureStaffMember(eventId: string, uid: string) {
@@ -414,22 +572,31 @@ export async function createEvent(request: Request, body: unknown) {
   if (sameSlot) throw new PlatformError(409, "This client already has an event with that name on this date.");
   const id = crypto.randomUUID();
   const now = Date.now();
+  const amountPaid = input.advancePayment;
   const record = {
     ...input,
     clientName: String(client.data()?.name ?? ""),
+    amountPaid,
+    paymentStatus: amountPaid <= 0 ? "pending" : amountPaid >= input.totalAmount ? "paid" : "partially_paid",
     selectionCompletedAt: null,
     lastSubmittedAt: null,
     selectionCount: 0,
     mediaCount: 0,
+    downloadCount: 0,
+    downloadLimit: input.downloadLimit ?? 0,
     createdAt: now,
     updatedAt: now,
   };
   await adminDb.collection("events").doc(id).set(record);
   await ensureStaffMember(id, staff.uid);
+  const skipDefault =
+    body && typeof body === "object" && (body as Record<string, unknown>).skipDefaultSubGallery === true;
+  await Promise.all([...(skipDefault ? [] : [ensureDefaultSubGallery(id)]), getOrCreateAlbum(id)]);
+  await logActivity({ type: "event_created", clientId: input.clientId, eventId: id, actorUid: staff.uid, actorRole: "staff" });
   return eventFrom(id, record);
 }
 
-async function ownedEvent(request: Request, eventId: string) {
+export async function ownedEvent(request: Request, eventId: string) {
   const staff = await requireStaff(request);
   if (!ID_PATTERN.test(eventId)) throw new PlatformError(404, "Event was not found.");
   const snapshot = await adminDb.collection("events").doc(eventId).get();
@@ -440,8 +607,23 @@ async function ownedEvent(request: Request, eventId: string) {
 
 export async function getEvent(request: Request, eventId: string) {
   const { event } = await ownedEvent(request, eventId);
-  const [media, selections] = await Promise.all([eventMedia(eventId), selectedIds(eventId)]);
-  return { event, media: media.map((item) => ({ ...item, selected: selections.has(item.assetId) })), selections: [...selections] };
+  const [media, selections, favourites, subGalleries, payments, album] = await Promise.all([
+    eventMedia(eventId),
+    selectedIds(eventId),
+    favouriteIds(eventId),
+    listSubGalleries(eventId),
+    listEventPayments(eventId),
+    getOrCreateAlbum(eventId),
+  ]);
+  return {
+    event,
+    subGalleries,
+    payments,
+    album,
+    media: media.map((item) => ({ ...item, selected: selections.has(item.assetId), favourite: favourites.has(item.assetId) })),
+    selections: [...selections],
+    favourites: [...favourites],
+  };
 }
 
 export async function updateEvent(request: Request, eventId: string, body: unknown) {
@@ -490,26 +672,45 @@ export async function unlockSelection(request: Request, eventId: string) {
   return { selectionsLocked: false };
 }
 
-async function eventMedia(eventId: string): Promise<MediaItem[]> {
+async function eventMedia(eventId: string, subGalleryId?: string): Promise<MediaItem[]> {
   const snapshot = await adminDb.collection("events").doc(eventId).collection("assets").get();
   return snapshot.docs
     .map((doc) => ({
       assetId: doc.id,
       eventId,
+      subGalleryId: String(doc.data().subGalleryId ?? "main"),
       filename: String(doc.data().originalFilename ?? "upload"),
       contentType: String(doc.data().contentType ?? ""),
       size: Number(doc.data().size ?? 0),
       status: String(doc.data().status ?? ""),
       createdAt: Number(doc.data().createdAt ?? 0),
       selected: false,
+      favourite: doc.data().favourite === true,
     }))
-    .filter((item) => item.status === "completed")
+    .filter((item) => item.status === "completed" && (!subGalleryId || item.subGalleryId === subGalleryId))
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 async function selectedIds(eventId: string) {
   const snapshot = await adminDb.collection("events").doc(eventId).collection("selections").get();
   return new Set(snapshot.docs.map((doc) => doc.id));
+}
+
+async function favouriteIds(eventId: string) {
+  const snapshot = await adminDb.collection("events").doc(eventId).collection("favourites").get();
+  return new Set(snapshot.docs.map((doc) => doc.id));
+}
+
+async function downloadedIds(eventId: string, clientId: string) {
+  const snapshot = await adminDb
+    .collection("events")
+    .doc(eventId)
+    .collection("downloadHistory")
+    .where("clientId", "==", clientId)
+    .get();
+  return new Set(
+    snapshot.docs.map((doc) => String(doc.data().assetId ?? "")).filter((id) => id.length > 0),
+  );
 }
 
 export async function deleteMedia(request: Request, eventId: string, assetId: string) {
@@ -534,7 +735,7 @@ export async function deleteMedia(request: Request, eventId: string, assetId: st
   return { deleted: true };
 }
 
-async function clientEvent(request: Request, eventId: string) {
+export async function clientEvent(request: Request, eventId: string) {
   const session = await requireClient(request);
   if (!ID_PATTERN.test(eventId)) throw new PlatformError(404, "Event was not found.");
   const snapshot = await adminDb.collection("events").doc(eventId).get();
@@ -546,23 +747,63 @@ async function clientEvent(request: Request, eventId: string) {
 
 export async function clientHome(request: Request) {
   const session = await requireClient(request);
-  const events = (await listEvents()).filter((event) => event.clientId === session.uid && event.status !== "cancelled");
-  const today = todayKey();
+  const events = (await listEvents())
+    .filter((event) => event.clientId === session.uid && event.status !== "cancelled" && !event.archived)
+    .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)));
+  const galleries = events.map((event) => ({
+    id: event.id,
+    name: event.name,
+    date: event.date,
+    location: event.location,
+    selectionCount: event.selectionCount,
+    selectionLimit: event.selectionLimit,
+    selectionsLocked: event.selectionsLocked,
+    selectionEnabled: event.selectionEnabled,
+  }));
   return {
     name: session.name,
-    upcoming: events.filter((event) => event.date >= today && event.status !== "completed"),
-    completed: events.filter((event) => event.status === "completed" || event.date < today),
+    galleries,
+    upcoming: galleries,
+    completed: [] as typeof galleries,
   };
 }
 
-export async function clientGallery(request: Request, eventId: string) {
-  const { event } = await clientEvent(request, eventId);
-  const [media, selections] = await Promise.all([eventMedia(eventId), selectedIds(eventId)]);
+export async function clientGallery(request: Request, eventId: string, subGalleryId?: string) {
+  const { session, event } = await clientEvent(request, eventId);
+  if (event.galleryExpiryDate && event.galleryExpiryDate < todayKey()) {
+    throw new ForbiddenError("This gallery has expired. Contact the studio for access.");
+  }
+  const [media, selections, favourites, downloaded, subGalleries, album] = await Promise.all([
+    eventMedia(eventId, subGalleryId),
+    selectedIds(eventId),
+    favouriteIds(eventId),
+    downloadedIds(eventId, session.uid),
+    listSubGalleries(eventId, { ensureDefault: true }),
+    getOrCreateAlbum(eventId),
+  ]);
+  await logActivity({
+    type: "gallery_viewed",
+    clientId: event.clientId,
+    eventId,
+    actorUid: session.uid,
+    actorRole: "client",
+    metadata: { subGalleryId: subGalleryId ?? "all" },
+  }).catch(() => undefined);
   return {
     event,
-    media: media.map((item) => ({ ...item, selected: selections.has(item.assetId) })),
+    subGalleries: foldersForClientPortal(subGalleries),
+    album,
+    media: media.map((item) => ({
+      ...item,
+      selected: selections.has(item.assetId),
+      favourite: favourites.has(item.assetId),
+      downloaded: downloaded.has(item.assetId),
+    })),
     selectedCount: selections.size,
     remaining: Math.max(0, event.selectionLimit - selections.size),
+    downloadLimit: event.downloadLimit,
+    downloadCount: event.downloadCount,
+    downloadsRemaining: event.downloadLimit > 0 ? Math.max(0, event.downloadLimit - event.downloadCount) : null,
   };
 }
 
@@ -612,9 +853,77 @@ export async function completeSelection(request: Request, eventId: string) {
     if (!fresh.exists || fresh.data()?.clientId !== session.uid) throw new PlatformError(404, "Event was not found.");
     if (fresh.data()?.selectionEnabled === false) throw new ForbiddenError("Selection is not open for this event.");
     if (fresh.data()?.selectionsLocked === true) throw new ForbiddenError("This selection has already been submitted.");
-    transaction.update(ref, { selectionsLocked: true, selectionCompletedAt: now, lastSubmittedAt: now, updatedAt: now });
+    transaction.update(ref, { selectionsLocked: true, selectionCompletedAt: now, lastSubmittedAt: now, status: "selection_completed", updatedAt: now });
   });
+  await logActivity({ type: "selection_completed", clientId: session.uid, eventId, actorUid: session.uid, actorRole: "client" });
   return { selectionsLocked: true, selectionCompletedAt: now };
+}
+
+export async function toggleFavourite(request: Request, eventId: string, body: unknown) {
+  const { session, event } = await clientEvent(request, eventId);
+  if (!body || typeof body !== "object") throw new PlatformError(400, "Favourite details are required.");
+  const assetId = (body as { assetId?: unknown }).assetId;
+  const favourite = (body as { favourite?: unknown }).favourite;
+  if (typeof assetId !== "string" || !ID_PATTERN.test(assetId) || typeof favourite !== "boolean") {
+    throw new PlatformError(400, "Favourite details are required.");
+  }
+  const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
+  if (!asset.exists || asset.data()?.status !== "completed") throw new PlatformError(404, "Media was not found.");
+  const ref = adminDb.collection("events").doc(eventId).collection("favourites").doc(assetId);
+  if (favourite) await ref.set({ clientId: session.uid, createdAt: Date.now() });
+  else await ref.delete();
+  await logActivity({
+    type: favourite ? "photo_favourited" : "photo_unfavourited",
+    clientId: session.uid,
+    eventId,
+    actorUid: session.uid,
+    actorRole: "client",
+    metadata: { assetId },
+  });
+  return { favourite };
+}
+
+export async function moveMediaAsset(request: Request, eventId: string, assetId: string, subGalleryId: string) {
+  await ownedEvent(request, eventId);
+  if (!ID_PATTERN.test(assetId) || !ID_PATTERN.test(subGalleryId)) throw new PlatformError(400, "Invalid media or folder.");
+  const folder = await adminDb.collection("events").doc(eventId).collection("subGalleries").doc(subGalleryId).get();
+  if (!folder.exists) throw new PlatformError(404, "Folder was not found.");
+  const assetRef = adminDb.collection("events").doc(eventId).collection("assets").doc(assetId);
+  const asset = await assetRef.get();
+  if (!asset.exists) throw new PlatformError(404, "Media was not found.");
+  await assetRef.update({ subGalleryId, updatedAt: Date.now() });
+  return { assetId, subGalleryId };
+}
+
+export async function archiveClient(request: Request, clientId: string, archived: boolean) {
+  const staff = await requireStaff(request);
+  if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
+  await adminDb.collection("clients").doc(clientId).update({ archived, updatedAt: Date.now() });
+  await logActivity({ type: archived ? "client_archived" : "client_restored", clientId, actorUid: staff.uid, actorRole: "staff" });
+  return { archived };
+}
+
+export async function archiveEvent(request: Request, eventId: string, archived: boolean) {
+  const { staff, event } = await ownedEvent(request, eventId);
+  await adminDb.collection("events").doc(eventId).update({ archived, updatedAt: Date.now() });
+  await logActivity({
+    type: archived ? "event_archived" : "event_restored",
+    clientId: event.clientId,
+    eventId,
+    actorUid: staff.uid,
+    actorRole: "staff",
+  });
+  return { archived };
+}
+
+export async function resetClientPassword(request: Request, clientId: string) {
+  await requireStaff(request);
+  if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
+  const client = await adminDb.collection("clients").doc(clientId).get();
+  if (!client.exists) throw new PlatformError(404, "Client was not found.");
+  const email = String(client.data()?.email ?? "");
+  const link = await adminAuth.generatePasswordResetLink(email);
+  return { resetLink: link };
 }
 
 export async function mediaUrl(request: Request, assetId: string, download: boolean) {
@@ -627,13 +936,48 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
   if (!eventSnap.exists) throw new PlatformError(404, "Media was not found.");
   const event = eventFrom(eventId, eventSnap.data() ?? {});
   if (session.role === "client" && event.clientId !== session.uid) throw new PlatformError(404, "Media was not found.");
-  if (session.role === "client" && download && !event.downloadsEnabled) {
-    throw new ForbiddenError("Downloads are not enabled for this event.");
-  }
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
   const key = asset.data()?.key;
   if (!asset.exists || asset.data()?.status !== "completed" || typeof key !== "string") {
     throw new PlatformError(404, "Media was not found.");
+  }
+  if (session.role === "client" && download && !event.downloadsEnabled) {
+    throw new ForbiddenError("Downloads are not enabled for this event.");
+  }
+  const isVideo = String(asset.data()?.contentType ?? "").startsWith("video/");
+  if (session.role === "client" && download && isVideo && !event.allowVideoDownloads) {
+    throw new ForbiddenError("Video downloads are not enabled for this event.");
+  }
+  const subGalleryId = String(asset.data()?.subGalleryId ?? "main");
+  const subFolder = await adminDb.collection("events").doc(eventId).collection("subGalleries").doc(subGalleryId).get();
+  if (session.role === "client" && download && subFolder.exists && subFolder.data()?.allowDownload === false) {
+    throw new ForbiddenError("Downloads are not enabled for this folder.");
+  }
+  if (session.role === "client" && download) {
+    const limit = event.downloadLimit;
+    const count = event.downloadCount;
+    if (limit > 0 && count >= limit) throw new ForbiddenError("Download limit reached.");
+    await adminDb.runTransaction(async (transaction) => {
+      const fresh = await transaction.get(adminDb.collection("events").doc(eventId));
+      const nextCount = Number(fresh.data()?.downloadCount ?? 0);
+      const max = Number(fresh.data()?.downloadLimit ?? 0);
+      if (max > 0 && nextCount >= max) throw new ForbiddenError("Download limit reached.");
+      transaction.update(fresh.ref, { downloadCount: nextCount + 1, updatedAt: Date.now() });
+    });
+    await adminDb.collection("events").doc(eventId).collection("downloadHistory").add({
+      assetId,
+      clientId: session.uid,
+      type: "single",
+      createdAt: Date.now(),
+    });
+    await logActivity({
+      type: isVideo ? "video_downloaded" : "photo_downloaded",
+      clientId: session.uid,
+      eventId,
+      actorUid: session.uid,
+      actorRole: "client",
+      metadata: { assetId },
+    });
   }
   const filename = String(asset.data()?.originalFilename ?? "download").replace(/[^\w.\- ()]/g, "") || "download";
   const url = await getSignedUrl(
@@ -646,4 +990,44 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
     { expiresIn: 600 },
   );
   return { url, contentType: String(asset.data()?.contentType ?? ""), filename };
+}
+
+export async function ensureClientGalleryEvent(request: Request, clientId: string) {
+  await requireStaff(request);
+  if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
+  const client = await adminDb.collection("clients").doc(clientId).get();
+  if (!client.exists) throw new PlatformError(404, "Client was not found.");
+  const name = String(client.data()?.name ?? "Gallery");
+  const existing = (await listEvents())
+    .filter((event) => event.clientId === clientId && event.status !== "cancelled" && !event.archived)
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (existing) return { client: clientFrom(clientId, client.data() ?? {}), event: existing, created: false };
+  const event = await createEvent(request, {
+    clientId,
+    name,
+    type: "Gallery",
+    date: todayKey(),
+    status: "confirmed",
+    selectionLimit: 50,
+    selectionEnabled: true,
+    downloadsEnabled: false,
+    skipDefaultSubGallery: true,
+  });
+  return { client: clientFrom(clientId, client.data() ?? {}), event, created: true };
+}
+
+export async function createClientWithGallery(request: Request, body: unknown) {
+  const created = await createClient(request, body);
+  const event = await createEvent(request, {
+    clientId: created.client.id,
+    name: created.client.name,
+    type: "Gallery",
+    date: todayKey(),
+    status: "confirmed",
+    selectionLimit: 50,
+    selectionEnabled: true,
+    downloadsEnabled: false,
+    skipDefaultSubGallery: true,
+  });
+  return { client: created.client, event, temporaryPassword: created.temporaryPassword };
 }

@@ -50,7 +50,7 @@ function putFile(url: string, body: Blob, type: string, onProgress: (loaded: num
   });
 }
 
-export function Uploader({ eventId, call, onUploaded }: { eventId: string; call: Call; onUploaded: () => void }) {
+export function Uploader({ eventId, call, onUploaded, subGalleryId = "main" }: { eventId: string; call: Call; onUploaded: () => void; subGalleryId?: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const stops = useRef(new Map<string, { aborted: boolean; abort: () => void }>());
 
@@ -85,6 +85,7 @@ export function Uploader({ eventId, call, onUploaded }: { eventId: string; call:
           contentType: type,
           contentLength: item.file.size,
           filename: item.file.name,
+          subGalleryId,
         }),
       });
       if (typeof started.assetId === "string") {

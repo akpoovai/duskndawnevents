@@ -7,8 +7,11 @@ import { PortalProvider, usePortalContext } from "../../components/panel/portal"
 
 const links = [
   ["Overview", "/admin"],
-  ["Clients", "/admin/clients"],
-  ["Events", "/admin/events"],
+  ["Create Client Gallery", "/admin/create-gallery"],
+  ["Manage Clients", "/admin/manage-clients"],
+  ["Client Records", "/admin/client-records"],
+  ["Enquiries", "/admin/enquiries"],
+  ["Packages", "/admin/packages"],
   ["Calendar", "/admin/calendar"],
 ];
 

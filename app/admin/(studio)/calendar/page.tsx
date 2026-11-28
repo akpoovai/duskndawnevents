@@ -9,26 +9,33 @@ type EventRow = { id: string; name: string; clientName: string; date: string; st
 export default function CalendarPage() {
   const { call, session } = usePortalContext();
   const [events, setEvents] = useState<EventRow[]>([]);
-  const [cursor, setCursor] = useState(() => new Date());
+  const [cursor, setCursor] = useState<Date | null>(null);
   const [mode, setMode] = useState<"month" | "year">("month");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setCursor(new Date());
+  }, []);
 
   useEffect(() => {
     if (!session) return;
     call("/api/admin/events").then((data) => setEvents(data as unknown as EventRow[])).catch((reason) => setError(reason.message));
   }, [session, call]);
 
-  const year = cursor.getFullYear();
-  const month = cursor.getMonth();
+  const year = cursor?.getFullYear() ?? 0;
+  const month = cursor?.getMonth() ?? 0;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
   const days = useMemo(() => {
+    if (!cursor) return [];
     const count = new Date(year, month + 1, 0).getDate();
     return Array.from({ length: count }, (_, index) => {
       const key = `${year}-${String(month + 1).padStart(2, "0")}-${String(index + 1).padStart(2, "0")}`;
       return { key, label: index + 1, events: events.filter((event) => event.date === key) };
     });
-  }, [events, month, year]);
+  }, [cursor, events, month, year]);
   const upcoming = events.filter((event) => event.date >= today && event.status !== "cancelled").slice(0, 8);
+
+  if (!cursor) return <p className="panel-status">Loading calendar…</p>;
 
   return (
     <>
