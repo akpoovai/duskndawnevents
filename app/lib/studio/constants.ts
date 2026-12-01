@@ -71,4 +71,37 @@ export const ALBUM_STATUSES = [
   "delivered",
 ] as const;
 
-export const ENQUIRY_STATUSES = ["new", "contacted", "quotation_sent", "follow_up", "converted", "closed"] as const;
+/** Multi-page album review workflow (albumProjects collection) */
+export const ALBUM_REVIEW_STATUSES = [
+  "draft",
+  "awaiting_client_review",
+  "revision_requested",
+  "awaiting_final_approval",
+  "finally_approved",
+  "reopened",
+] as const;
+
+export const ALBUM_PRODUCTION_STATUSES = [
+  "not_started",
+  "sent_for_printing",
+  "printing",
+  "ready",
+  "delivered",
+] as const;
+
+export const ALBUM_PAGE_STATUSES = ["awaiting_review", "approved", "changes_requested"] as const;
+
+export const CLIENT_RELATIONSHIP_STATUSES = ["lead", "active", "completed", "archived"] as const;
+
+export const ENQUIRY_STATUSES = [
+  "new",
+  "contacted",
+  "follow_up",
+  "confirmed",
+  "converted",
+  "closed_lost",
+  /** @deprecated legacy stored value */
+  "quotation_sent",
+  /** @deprecated legacy stored value */
+  "closed",
+] as const;

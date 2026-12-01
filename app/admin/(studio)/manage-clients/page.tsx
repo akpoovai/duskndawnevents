@@ -12,6 +12,8 @@ type ManageClient = {
   selectionTotal: number;
   galleryStatus: "ongoing_selection" | "album_issued";
   weddingDate: string;
+  unseenCompletion: boolean;
+  pendingDownload: boolean;
 };
 
 const STATUS_LABEL = {
@@ -22,6 +24,7 @@ const STATUS_LABEL = {
 export default function ManageClientsPage() {
   const { call, session } = usePortalContext();
   const [clients, setClients] = useState<ManageClient[]>([]);
+  const [unseenCompletions, setUnseenCompletions] = useState(0);
   const [filter, setFilter] = useState("all");
   const [error, setError] = useState("");
 
@@ -29,7 +32,15 @@ export default function ManageClientsPage() {
     if (!session) return;
     const path = filter === "all" ? "/api/admin/manage-clients" : `/api/admin/manage-clients?status=${encodeURIComponent(filter)}`;
     call(path)
-      .then((rows) => setClients(rows as unknown as ManageClient[]))
+      .then((data) => {
+        const payload = data as { clients?: ManageClient[]; unseenCompletions?: number };
+        if (Array.isArray(data)) {
+          setClients(data as ManageClient[]);
+          return;
+        }
+        setClients(payload.clients ?? []);
+        setUnseenCompletions(Number(payload.unseenCompletions ?? 0));
+      })
       .catch((reason) => setError(reason.message));
   }, [session, call, filter]);
 
@@ -37,8 +48,11 @@ export default function ManageClientsPage() {
     <>
       <header className="panel-head">
         <div>
-          <p className="panel-kicker">Album selections</p>
-          <h1>Manage clients</h1>
+          <p className="panel-kicker">Gallery control</p>
+          <h1>
+            Manage clients
+            {unseenCompletions > 0 && <span className="nav-badge" aria-label={`${unseenCompletions} new completions`} />}
+          </h1>
         </div>
         <label className="gallery-filter">
           Filter
@@ -50,11 +64,19 @@ export default function ManageClientsPage() {
         </label>
       </header>
       {error && <p className="panel-error">{error}</p>}
+      <p className="panel-kicker panel-kicker--muted manage-clients-legend">
+        <span className="nav-badge" aria-hidden /> New client selection to review ·{" "}
+        <span className="tag tag--pending">Download request</span> Pending download approval
+      </p>
       <div className="compact-card-grid">
         {clients.length === 0 && <p className="panel-status">No clients in this view.</p>}
         {clients.map((client) => (
           <Link className="compact-gallery-card" href={`/admin/manage-clients/${client.id}`} key={client.id}>
-            <h2>{client.name}</h2>
+            <h2>
+              {client.name}
+              {client.unseenCompletion && <span className="nav-badge" aria-hidden />}
+              {client.pendingDownload && <span className="tag"> Download request</span>}
+            </h2>
             <p className="panel-kicker">{client.weddingDate || "—"}</p>
             <p>{client.selectionTotal} selected</p>
             <span className="tag">{STATUS_LABEL[client.galleryStatus]}</span>

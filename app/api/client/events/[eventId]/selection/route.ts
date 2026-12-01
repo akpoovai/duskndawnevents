@@ -5,6 +5,6 @@ export async function POST(request: Request, context: { params: Promise<{ eventI
   return handlePlatform(async () => {
     const body = await readJson(request);
     const action = body && typeof body === "object" ? (body as { action?: unknown }).action : "";
-    return action === "complete" ? completeSelection(request, eventId) : toggleSelection(request, eventId, body);
+    return action === "complete" ? completeSelection(request, eventId, body) : toggleSelection(request, eventId, body);
   });
 }

@@ -1,34 +1,52 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { CLIENT_RELATIONSHIP_LABELS } from "../../../lib/panel-constants";
 import { usePortalContext } from "../../../components/panel/portal";
 
-type ClientRow = { id: string; name: string; email: string; phone: string; bookingId: string; status: string };
+type DirectoryRow = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  relationshipStatus: string;
+  eventCount: number;
+  galleryCount: number;
+  albumCount: number;
+  pendingAlbumApprovals: number;
+  latestEventDate: string;
+  nextEventDate: string;
+  createdAt: number;
+  lastActivityAt: number;
+};
 
 export default function ClientsPage() {
   const { call, session } = usePortalContext();
-  const [clients, setClients] = useState<ClientRow[]>([]);
+  const [rows, setRows] = useState<DirectoryRow[]>([]);
   const [query, setQuery] = useState("");
-  const [message, setMessage] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("recent");
   const [error, setError] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
   const [credentials, setCredentials] = useState<{ email: string; password: string } | null>(null);
+  const [message, setMessage] = useState("");
 
-  async function load(search = query) {
-    const data = await call(`/api/admin/clients?q=${encodeURIComponent(search)}`);
-    setClients(data as unknown as ClientRow[]);
-  }
+  const load = useCallback(async () => {
+    const params = new URLSearchParams({ directory: "1", sort, filter, q: query });
+    const data = await call(`/api/admin/clients?${params}`);
+    setRows(data as unknown as DirectoryRow[]);
+  }, [call, query, filter, sort]);
 
   useEffect(() => {
     if (!session) return;
-    load("").catch((reason) => setError(reason.message));
-  }, [session]);
+    load().catch((reason) => setError(reason.message));
+  }, [session, load]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     setError("");
-    setCredentials(null);
     try {
       const result = await call("/api/admin/clients", {
         method: "POST",
@@ -39,17 +57,13 @@ export default function ClientsPage() {
           address: form.get("address"),
           brideName: form.get("brideName"),
           groomName: form.get("groomName"),
-          bridePhone: form.get("bridePhone"),
-          groomPhone: form.get("groomPhone"),
-          notes: form.get("notes"),
-          internalNotes: form.get("internalNotes"),
+          relationshipStatus: "lead",
         }),
       });
-      const client = result.client as { email: string };
-      setCredentials({ email: client.email, password: String(result.temporaryPassword ?? "") });
-      setMessage("Client created. Copy these credentials now — the password will not be shown again.");
+      setCredentials({ email: String((result.client as { email: string }).email), password: String(result.temporaryPassword ?? "") });
+      setMessage("Client created.");
       event.currentTarget.reset();
-      await load("");
+      await load();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create the client.");
     }
@@ -57,63 +71,123 @@ export default function ClientsPage() {
 
   return (
     <>
-      <header className="panel-head">
+      <header className="panel-head panel-head--split">
         <div>
-          <p className="panel-kicker">Clients</p>
-          <h1>People we photograph</h1>
+          <p className="panel-kicker">Client management</p>
+          <h1>Clients</h1>
+        </div>
+        <div className="panel-actions">
+          <Link className="panel-button-quiet" href="/admin/client-records">
+            Deleted records
+          </Link>
+          <button className="panel-button" type="button" onClick={() => setShowCreate((value) => !value)}>
+            {showCreate ? "Hide create form" : "Create client"}
+          </button>
         </div>
       </header>
+
       <form
-        className="panel-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const search = String(new FormData(event.currentTarget).get("q") ?? "");
-          setQuery(search);
-          load(search).catch((reason) => setError(reason.message));
+        className="panel-form panel-form--compact"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setQuery(String(new FormData(e.currentTarget).get("q") ?? ""));
         }}
       >
-        <label className="panel-span">Search<input name="q" placeholder="Name, email, phone, booking ID" defaultValue={query} /></label>
-        <button className="panel-button">Search</button>
+        <label className="panel-span">
+          Search
+          <input name="q" placeholder="Name, phone, or email…" defaultValue={query} />
+        </label>
+        <label>
+          Filter
+          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+            <option value="all">All</option>
+            <option value="lead">Lead</option>
+            <option value="active">Active</option>
+            <option value="completed">Completed</option>
+            <option value="archived">Archived</option>
+            <option value="upcoming">Upcoming events</option>
+            <option value="pending_album">Pending album review</option>
+          </select>
+        </label>
+        <label>
+          Sort
+          <select value={sort} onChange={(e) => setSort(e.target.value)}>
+            <option value="recent">Recently created</option>
+            <option value="name">Name</option>
+            <option value="upcoming">Upcoming event</option>
+            <option value="activity">Recent activity</option>
+          </select>
+        </label>
+        <button className="panel-button-quiet" type="submit">
+          Apply
+        </button>
       </form>
-      <form className="panel-form" onSubmit={create}>
-        <label>Name<input name="name" required /></label>
-        <label>Email<input name="email" type="email" required /></label>
-        <label>Phone<input name="phone" required /></label>
-        <label>Address<input name="address" /></label>
-        <label>Bride<input name="brideName" /></label>
-        <label>Groom<input name="groomName" /></label>
-        <label>Bride phone<input name="bridePhone" /></label>
-        <label>Groom phone<input name="groomPhone" /></label>
-        <label className="panel-span">Client notes<textarea name="notes" /></label>
-        <label className="panel-span">Internal notes<textarea name="internalNotes" /></label>
-        <button className="panel-button">Create client &amp; login</button>
-      </form>
+
+      {showCreate && (
+        <form className="panel-form panel-section" onSubmit={create}>
+          <label>Name<input name="name" required /></label>
+          <label>Email<input name="email" type="email" required /></label>
+          <label>Phone<input name="phone" required /></label>
+          <label>Address<input name="address" /></label>
+          <label>Bride<input name="brideName" /></label>
+          <label>Groom<input name="groomName" /></label>
+          <button className="panel-button">Create client &amp; login</button>
+        </form>
+      )}
+
       {credentials && (
-        <section className="panel-section">
-          <p>Login email: {credentials.email}</p>
-          <p>Temporary password: {credentials.password}</p>
-          <button
-            type="button"
-            className="panel-button"
-            onClick={() => navigator.clipboard.writeText(`Email: ${credentials.email}\nPassword: ${credentials.password}`).then(() => setMessage("Credentials copied."))}
-          >
-            Copy credentials
-          </button>
-        </section>
+        <p className="panel-section">
+          Login: {credentials.email} · Password: {credentials.password}
+        </p>
       )}
       {message && <p className="panel-success">{message}</p>}
       {error && <p className="panel-error">{error}</p>}
-      <div className="panel-list">
-        {clients.length === 0 && <p className="panel-status">No clients match this search.</p>}
-        {clients.map((client) => (
-          <article className="panel-section" key={client.id}>
-            <div>
-              <Link href={`/admin/clients/${client.id}`}>{client.name}</Link>
-              <p>{client.bookingId} · {client.email}{client.phone ? ` · ${client.phone}` : ""}</p>
-            </div>
-            <span className="tag">{client.status}</span>
-          </article>
-        ))}
+
+      <div className="panel-table-wrap">
+        <table className="panel-table">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th>Contact</th>
+              <th>Status</th>
+              <th>Events</th>
+              <th>Galleries</th>
+              <th>Albums</th>
+              <th>Latest event</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={8} className="panel-status">
+                  No clients match this view.
+                </td>
+              </tr>
+            )}
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <td>
+                  <Link href={`/admin/clients/${row.id}`}>{row.name}</Link>
+                  {row.pendingAlbumApprovals > 0 && (
+                    <span className="tag"> {row.pendingAlbumApprovals} album review</span>
+                  )}
+                </td>
+                <td>
+                  {row.phone}
+                  <br />
+                  <span className="panel-kicker">{row.email}</span>
+                </td>
+                <td>{CLIENT_RELATIONSHIP_LABELS[row.relationshipStatus] ?? row.relationshipStatus}</td>
+                <td>{row.eventCount}</td>
+                <td>{row.galleryCount}</td>
+                <td>{row.albumCount}</td>
+                <td>{row.latestEventDate || "—"}</td>
+                <td>{new Date(row.createdAt).toLocaleDateString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </>
   );

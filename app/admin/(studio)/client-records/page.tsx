@@ -45,8 +45,8 @@ export default function ClientRecordsPage() {
     <>
       <header className="panel-head">
         <div>
-          <p className="panel-kicker">Business history</p>
-          <h1>Client records</h1>
+          <p className="panel-kicker">Archive</p>
+          <h1>Deleted client records</h1>
         </div>
       </header>
       <form

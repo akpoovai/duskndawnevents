@@ -1,6 +1,6 @@
 import { handlePlatform } from "../../../lib/platform";
-import { listManageClients } from "../../../lib/studio/manage-clients";
+import { listManageClientsEnhanced } from "../../../lib/studio/gallery-management";
 
 export async function GET(request: Request) {
-  return handlePlatform(() => listManageClients(request));
+  return handlePlatform(() => listManageClientsEnhanced(request));
 }

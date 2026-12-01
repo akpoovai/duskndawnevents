@@ -39,6 +39,56 @@ export const EVENT_TYPES = [
   "Other",
 ] as const;
 
+export const ENQUIRY_STATUS_LABELS: Record<string, string> = {
+  new: "New",
+  contacted: "Contacted",
+  follow_up: "Follow-up",
+  quotation_sent: "Follow-up",
+  confirmed: "Confirmed",
+  converted: "Converted to client",
+  closed_lost: "Closed / lost",
+  closed: "Closed / lost",
+};
+
+export const ENQUIRY_STATUS_OPTIONS = [
+  { value: "new", label: "New" },
+  { value: "contacted", label: "Contacted" },
+  { value: "follow_up", label: "Follow-up" },
+  { value: "confirmed", label: "Confirmed" },
+  { value: "converted", label: "Converted to client" },
+  { value: "closed_lost", label: "Closed / lost" },
+];
+
+export const CLIENT_RELATIONSHIP_LABELS: Record<string, string> = {
+  lead: "Lead",
+  active: "Active client",
+  completed: "Completed",
+  archived: "Archived",
+};
+
+export const ALBUM_REVIEW_STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  awaiting_client_review: "Awaiting client review",
+  revision_requested: "Revision requested",
+  awaiting_final_approval: "Awaiting final approval",
+  finally_approved: "Approved",
+  reopened: "Reopened",
+};
+
+export const ALBUM_PRODUCTION_STATUS_LABELS: Record<string, string> = {
+  not_started: "Not started",
+  sent_for_printing: "Sent for printing",
+  printing: "Printing",
+  ready: "Ready",
+  delivered: "Delivered",
+};
+
+export const ALBUM_PAGE_STATUS_LABELS: Record<string, string> = {
+  awaiting_review: "Awaiting review",
+  approved: "Approved",
+  changes_requested: "Changes requested",
+};
+
 export const PAYMENT_METHOD_OPTIONS = [
   { value: "upi", label: "UPI" },
   { value: "cash", label: "Cash" },

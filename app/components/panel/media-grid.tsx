@@ -7,6 +7,7 @@ export type MediaRecord = {
   filename: string;
   contentType: string;
   subGalleryId?: string;
+  status?: string;
   selected?: boolean;
   favourite?: boolean;
   downloaded?: boolean;
@@ -20,9 +21,11 @@ export function MediaGrid({
   selectable,
   downloads,
   compactIcons,
+  showSelectionBadges,
   onSelect,
   onFavourite,
   onDelete,
+  onReplace,
   onMove,
   subGalleries,
 }: {
@@ -31,9 +34,11 @@ export function MediaGrid({
   selectable?: boolean;
   downloads?: boolean;
   compactIcons?: boolean;
+  showSelectionBadges?: boolean;
   onSelect?: (assetId: string, selected: boolean) => Promise<void>;
   onFavourite?: (assetId: string, favourite: boolean) => Promise<void>;
   onDelete?: (assetId: string) => Promise<void>;
+  onReplace?: (assetId: string) => void;
   onMove?: (assetId: string, subGalleryId: string) => Promise<void>;
   subGalleries?: { id: string; name: string }[];
 }) {
@@ -81,6 +86,12 @@ export function MediaGrid({
               ) : (
                 <span className="panel-status">Loading</span>
               )}
+              {showSelectionBadges && (
+                <div className="photo-badge-stack" aria-hidden="true">
+                  {item.favourite && <span className="photo-badge photo-badge--fav">Fav</span>}
+                  {item.selected && <span className="photo-badge photo-badge--album">Album</span>}
+                </div>
+              )}
             </button>
             {compactIcons ? (
               <div className="photo-icon-bar" role="toolbar" aria-label={`Actions for ${item.filename}`}>
@@ -123,6 +134,17 @@ export function MediaGrid({
                     onClick={() => download(item.assetId)}
                   >
                     ↓
+                  </button>
+                )}
+                {onReplace && item.contentType.startsWith("image/") && (
+                  <button
+                    type="button"
+                    className="photo-icon photo-icon--replace"
+                    title="Replace photo"
+                    aria-label="Replace photo"
+                    onClick={() => onReplace(item.assetId)}
+                  >
+                    ↻
                   </button>
                 )}
                 {onDelete && (
@@ -185,6 +207,11 @@ export function MediaGrid({
                       Download
                     </button>
                   )}
+                  {onReplace && item.contentType.startsWith("image/") && (
+                    <button className="panel-button-quiet" onClick={() => onReplace(item.assetId)}>
+                      Replace
+                    </button>
+                  )}
                   {onDelete && (
                     <button className="panel-button-quiet" onClick={() => setPendingDelete(item)}>
                       Delete
@@ -227,6 +254,12 @@ export function MediaGrid({
           <div className="panel-card">
             <h2>Delete this file?</h2>
             <p>{pendingDelete.filename} will be removed from the gallery.</p>
+            {pendingDelete.selected && (
+              <p className="panel-kicker">This photo is in the client&apos;s album selection. Deleting removes that selection.</p>
+            )}
+            {pendingDelete.favourite && (
+              <p className="panel-kicker">This photo is favourited by the client. Deleting removes the favourite.</p>
+            )}
             <button
               className="panel-button"
               onClick={async () => {

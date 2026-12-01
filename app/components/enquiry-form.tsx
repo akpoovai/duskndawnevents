@@ -1,39 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { PUBLIC_EVENT_TYPES, PUBLIC_SERVICES_INTERESTED } from "../content/enquiry-options";
 
-const fields: Array<{
-  name: string;
-  label: string;
-  placeholder: string;
-  type?: string;
-  multiline?: boolean;
-  required?: boolean;
-}> = [
-  { name: "name", label: "Name", placeholder: "Your name", required: true },
-  { name: "phone", label: "Phone", placeholder: "Your phone number", required: true },
-  { name: "email", label: "Email address", placeholder: "Your email address", type: "email", required: true },
-  { name: "eventType", label: "Event type", placeholder: "Wedding, reception, engagement…" },
-  { name: "eventDate", label: "Event date", placeholder: "YYYY-MM-DD", type: "date" },
-  { name: "location", label: "Location", placeholder: "City or area" },
-  { name: "venue", label: "Venue", placeholder: "Venue name" },
-  { name: "budget", label: "Budget", placeholder: "Approximate budget" },
-  { name: "packageInterest", label: "Package interest", placeholder: "Package or coverage you have in mind" },
-  { name: "photography", label: "Photography", placeholder: "Coverage you need" },
-  { name: "videography", label: "Videography", placeholder: "Films or highlights" },
-  { name: "services", label: "Additional services", placeholder: "Drone, album, pre-wedding…" },
-  { name: "message", label: "Message", placeholder: "Tell us about the celebration", multiline: true, required: true },
-];
+function normalizePhone(value: string) {
+  const digits = value.replace(/\D/g, "");
+  return digits.length >= 8 && digits.length <= 15;
+}
 
-export function EnquiryForm() {
+export type EnquiryFormProps = {
+  defaultEventType?: string;
+  defaultServicesInterested?: string;
+  defaultSourceService?: string;
+};
+
+export function EnquiryForm({ defaultEventType = "", defaultServicesInterested = "", defaultSourceService = "" }: EnquiryFormProps) {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [eventType, setEventType] = useState(defaultEventType);
+  const [servicesInterestedIn, setServicesInterestedIn] = useState(defaultServicesInterested);
+  const submitted = useRef(false);
+
+  useEffect(() => {
+    if (defaultEventType) setEventType(defaultEventType);
+    if (defaultServicesInterested) setServicesInterestedIn(defaultServicesInterested);
+  }, [defaultEventType, defaultServicesInterested]);
 
   if (sent) {
     return (
       <p className="reach-thanks" role="status">
-        Thank you. Your enquiry is with the studio and we will be in touch shortly.
+        Thank you. Your enquiry has been received and we will be in touch shortly.
       </p>
     );
   }
@@ -43,10 +40,45 @@ export function EnquiryForm() {
       className="reach-form"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (submitted.current || busy) return;
         setBusy(true);
         setError("");
         const form = new FormData(event.currentTarget);
-        const body = Object.fromEntries(fields.map((field) => [field.name, String(form.get(field.name) ?? "")]));
+        const name = String(form.get("name") ?? "").trim();
+        const phone = String(form.get("phone") ?? "").trim();
+        const email = String(form.get("email") ?? "").trim();
+        const honeypot = String(form.get("company") ?? "").trim();
+        if (honeypot) {
+          setSent(true);
+          return;
+        }
+        if (!name || !phone || !email || !eventType || !servicesInterestedIn) {
+          setError("Please fill in all required fields.");
+          setBusy(false);
+          return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          setError("Please enter a valid email address.");
+          setBusy(false);
+          return;
+        }
+        if (!normalizePhone(phone)) {
+          setError("Please enter a valid phone number.");
+          setBusy(false);
+          return;
+        }
+        const body = {
+          name,
+          phone,
+          email,
+          eventType,
+          servicesInterestedIn,
+          eventDate: String(form.get("eventDate") ?? "").trim(),
+          venue: String(form.get("venue") ?? "").trim(),
+          location: String(form.get("venue") ?? "").trim(),
+          message: String(form.get("message") ?? "").trim(),
+          sourceService: defaultSourceService || String(form.get("sourceService") ?? "").trim(),
+        };
         try {
           const response = await fetch("/api/enquiries", {
             method: "POST",
@@ -54,30 +86,82 @@ export function EnquiryForm() {
             body: JSON.stringify(body),
           });
           const data = await response.json();
-          if (!response.ok) throw new Error(data.error || "Could not send your message.");
+          if (!response.ok) throw new Error(data.error || "Could not send your enquiry.");
+          submitted.current = true;
           setSent(true);
         } catch (reason) {
-          setError(reason instanceof Error ? reason.message : "Could not send your message.");
+          setError(reason instanceof Error ? reason.message : "Could not send your enquiry.");
         } finally {
           setBusy(false);
         }
       }}
     >
-      {fields.map((field) => (
-        <label key={field.name} className="reach-field">
-          <span>
-            {field.label} {field.required && <abbr title="required">*</abbr>}
-          </span>
-          {field.multiline ? (
-            <textarea name={field.name} required={field.required} placeholder={field.placeholder} rows={4} />
-          ) : (
-            <input name={field.name} type={field.type ?? "text"} required={field.required} placeholder={field.placeholder} />
-          )}
-        </label>
-      ))}
-      {error && <p className="panel-error">{error}</p>}
+      <input type="text" name="company" className="reach-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+      <input type="hidden" name="sourceService" value={defaultSourceService} />
+      <label className="reach-field">
+        <span>
+          Full name <abbr title="required">*</abbr>
+        </span>
+        <input name="name" required autoComplete="name" placeholder="Your full name" />
+      </label>
+      <label className="reach-field">
+        <span>
+          Phone number <abbr title="required">*</abbr>
+        </span>
+        <input name="phone" type="tel" required autoComplete="tel" placeholder="Your phone number" />
+      </label>
+      <label className="reach-field">
+        <span>
+          Email address <abbr title="required">*</abbr>
+        </span>
+        <input name="email" type="email" required autoComplete="email" placeholder="you@example.com" />
+      </label>
+      <label className="reach-field">
+        <span>
+          Event type <abbr title="required">*</abbr>
+        </span>
+        <select name="eventType" required value={eventType} onChange={(e) => setEventType(e.target.value)}>
+          <option value="">Select event type</option>
+          {PUBLIC_EVENT_TYPES.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="reach-field">
+        <span>
+          Services interested in <abbr title="required">*</abbr>
+        </span>
+        <select
+          name="servicesInterestedIn"
+          required
+          value={servicesInterestedIn}
+          onChange={(e) => setServicesInterestedIn(e.target.value)}
+        >
+          <option value="">Select services</option>
+          {PUBLIC_SERVICES_INTERESTED.map((option) => (
+            <option key={option} value={option}>
+              {option}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="reach-field">
+        <span>Preferred event date</span>
+        <input name="eventDate" type="date" />
+      </label>
+      <label className="reach-field">
+        <span>Venue / location</span>
+        <input name="venue" placeholder="City, venue, or area" />
+      </label>
+      <label className="reach-field">
+        <span>Message or requirements</span>
+        <textarea name="message" rows={4} placeholder="Tell us about your celebration (optional)" />
+      </label>
+      {error && <p className="reach-error">{error}</p>}
       <button className="story-pill" type="submit" disabled={busy}>
-        {busy ? "Sending…" : "Send message"}
+        {busy ? "Sending…" : "Send enquiry"}
       </button>
     </form>
   );

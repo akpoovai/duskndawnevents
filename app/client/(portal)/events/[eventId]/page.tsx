@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
+import { GalleryLockedScreen } from "../../../../components/panel/gallery-locked-screen";
+import { ClientDownloadPermissionBar } from "../../../../components/panel/download-permission-status";
 import { MediaGrid, type MediaRecord } from "../../../../components/panel/media-grid";
 import { usePortalContext } from "../../../../components/panel/portal";
 
@@ -42,24 +44,52 @@ export default function ClientGalleryPage() {
   const [albumNotes, setAlbumNotes] = useState("");
   const [designUrl, setDesignUrl] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [lockedMeta, setLockedMeta] = useState<{ name: string; completedAt: number | null }>({ name: "", completedAt: null });
+  const [confirmText, setConfirmText] = useState("");
+  const [downloadStatus, setDownloadStatus] = useState("none");
+  const [downloadBusy, setDownloadBusy] = useState(false);
 
   const load = useCallback(async () => {
     const query = subGalleryId ? `?subGalleryId=${encodeURIComponent(subGalleryId)}` : "";
-    const data = await call(`/api/client/events/${params.eventId}${query}`);
-    setGallery(data as unknown as Gallery);
+    try {
+      const data = await call(`/api/client/events/${params.eventId}${query}`);
+      setGallery(data as unknown as Gallery);
+      setLocked(false);
+      setDownloadStatus(String((data as { downloadPermissionStatus?: string }).downloadPermissionStatus ?? "none"));
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : "";
+      if (msg.toLowerCase().includes("locked")) {
+        setLocked(true);
+        setGallery(null);
+        const home = await call("/api/client/home");
+        const row = ((home as { galleries?: { id: string; name: string; selectionCompletedAt?: number }[] }).galleries ?? []).find(
+          (item) => item.id === params.eventId,
+        );
+        setLockedMeta({
+          name: row?.name ?? "",
+          completedAt: row?.selectionCompletedAt ?? null,
+        });
+        return;
+      }
+      throw reason;
+    }
     const albumData = await call(`/api/client/events/${params.eventId}/album`);
     setDesignUrl(albumData.designUrl ? String(albumData.designUrl) : null);
   }, [call, params.eventId, subGalleryId]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || locked) return;
     call(`/api/client/events/${params.eventId}`)
       .then((data) => {
         const subs = (data as { subGalleries?: { id: string }[] }).subGalleries ?? [];
         if (subs[0] && !subGalleryId) setSubGalleryId(subs[0].id);
       })
-      .catch((reason) => setError(reason.message));
-  }, [session, call, params.eventId, subGalleryId]);
+      .catch((reason) => {
+        const msg = reason instanceof Error ? reason.message : "";
+        if (!msg.toLowerCase().includes("locked")) setError(msg);
+      });
+  }, [session, call, params.eventId, subGalleryId, locked]);
 
   useEffect(() => {
     if (!session || !subGalleryId) return;
@@ -75,9 +105,27 @@ export default function ClientGalleryPage() {
     return base;
   }, [gallery, filter]);
 
+  if (locked) {
+    return <GalleryLockedScreen eventName={lockedMeta.name} completedAt={lockedMeta.completedAt} />;
+  }
   if (!gallery) return <p className={error ? "panel-error" : "panel-status"}>{error || "Loading your photographs…"}</p>;
   const { event } = gallery;
   const photos = gallery.media.filter((item) => item.contentType.startsWith("image/"));
+
+  async function requestDownloadPermission() {
+    setError("");
+    setMessage("");
+    setDownloadBusy(true);
+    try {
+      await call(`/api/client/events/${params.eventId}/download-request`, { method: "POST" });
+      setDownloadStatus("pending");
+      setMessage("Download request sent. We will notify you when it is reviewed.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not submit download request.");
+    } finally {
+      setDownloadBusy(false);
+    }
+  }
 
   return (
     <>
@@ -85,9 +133,12 @@ export default function ClientGalleryPage() {
       <div className="selection-bar selection-bar--compact">
         {event.selectionEnabled && (
           <>
-            <span>Limit {event.selectionLimit}</span>
-            <strong>Selected {gallery.selectedCount}</strong>
+            <span>Album {gallery.selectedCount}/{event.selectionLimit}</span>
             <span>Remaining {gallery.remaining}</span>
+            <span>
+              Favourites {(gallery as Gallery & { favouriteCount?: number }).favouriteCount ?? 0}/
+              {(gallery as Gallery & { favouriteLimit?: number }).favouriteLimit ?? event.selectionLimit}
+            </span>
           </>
         )}
         {event.downloadsEnabled && gallery.downloadLimit > 0 && (
@@ -160,6 +211,12 @@ export default function ClientGalleryPage() {
           </div>
         )}
       </div>
+      <ClientDownloadPermissionBar
+        status={downloadStatus}
+        downloadsEnabled={event.downloadsEnabled}
+        busy={downloadBusy}
+        onRequest={requestDownloadPermission}
+      />
       <nav className="folder-nav folder-nav--tabs" aria-label="Gallery folders">
         {gallery.subGalleries.map((sub) => (
           <button
@@ -215,7 +272,7 @@ export default function ClientGalleryPage() {
         call={call}
         compactIcons
         selectable={event.selectionEnabled && !event.selectionsLocked}
-        downloads={event.downloadsEnabled}
+        downloads={event.downloadsEnabled && downloadStatus === "approved"}
         onFavourite={async (assetId, favourite) => {
           await call(`/api/client/events/${params.eventId}/favourite`, { method: "POST", body: JSON.stringify({ assetId, favourite }) });
           await load();
@@ -239,24 +296,32 @@ export default function ClientGalleryPage() {
           <div className="panel-card">
             <h2>Complete this selection?</h2>
             <p>
-              {gallery.selectedCount} of {event.selectionLimit} photographs will be submitted. You will not be able to change them unless the studio
-              unlocks the selection.
+              Your album and favourite selections will be submitted. You will not be able to view or change this gallery unless the studio reopens it.
             </p>
+            <label className="panel-span">
+              Type <strong>COMPLETE SELECTION</strong> to confirm
+              <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" />
+            </label>
             <button
               className="panel-button"
               type="button"
+              disabled={confirmText !== "COMPLETE SELECTION"}
               onClick={async () => {
                 try {
-                  await call(`/api/client/events/${params.eventId}/selection`, { method: "POST", body: JSON.stringify({ action: "complete" }) });
+                  await call(`/api/client/events/${params.eventId}/selection`, {
+                    method: "POST",
+                    body: JSON.stringify({ action: "complete", confirmText }),
+                  });
                   setConfirm(false);
+                  setConfirmText("");
+                  setLocked(true);
                   setMessage("Your selection has been submitted.");
-                  await load();
                 } catch (reason) {
                   setError(reason instanceof Error ? reason.message : "Could not submit the selection.");
                 }
               }}
             >
-              Submit selection
+              Confirm &amp; submit selection
             </button>
             <button className="panel-button-quiet" type="button" onClick={() => setConfirm(false)}>
               Keep editing

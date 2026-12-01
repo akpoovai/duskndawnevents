@@ -6,6 +6,8 @@ export async function POST(request: Request) {
     const enquiry = await createEnquiry(body as Record<string, unknown>);
     return Response.json({ ok: true, enquiryId: enquiry.id }, { status: 201 });
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : "Could not submit enquiry." }, { status: 400 });
+    const message = error instanceof Error ? error.message : "Could not submit enquiry.";
+    const status = message.includes("already received") ? 429 : 400;
+    return Response.json({ error: message }, { status });
   }
 }

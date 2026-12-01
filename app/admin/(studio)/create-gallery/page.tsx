@@ -357,7 +357,10 @@ export default function CreateClientGalleryPage() {
               method: "DELETE",
               body: JSON.stringify(payload),
             });
-            if (result.partial) setError(String(result.message ?? "Deletion finished with errors."));
+            if (result.partial || result.success === false) {
+              throw new Error(String(result.message ?? "Deletion finished with errors. Review deletion logs and retry if needed."));
+            }
+            setDeleteOpen(false);
             router.replace("/admin/create-gallery");
           }}
         />

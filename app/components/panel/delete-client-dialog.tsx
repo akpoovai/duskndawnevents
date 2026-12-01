@@ -33,10 +33,15 @@ export function DeleteClientDialog({
     <div className="dialog">
       <form className="panel-card panel-card--danger" onSubmit={submit}>
         <h2>Permanently delete client</h2>
-        <p>
-          This removes the client login, all galleries, media in Cloudflare R2, and active Firestore data. A lightweight record is saved in
-          Client Records and kept permanently.
-        </p>
+        <p>This action cannot be undone. Deleting <strong>{clientName}</strong> permanently removes:</p>
+        <ul>
+          <li>The client login and Firebase account</li>
+          <li>All events, galleries, and folders</li>
+          <li>All photos and videos stored in Cloudflare R2</li>
+          <li>Gallery favourites, album selections, and download records</li>
+          <li>Client portal notifications and related admin alerts</li>
+        </ul>
+        <p>A lightweight business record is saved in Client Records and kept permanently.</p>
         <label>
           Archive status
           <select value={recordStatus} onChange={(e) => setRecordStatus(e.target.value as "completed" | "album_issued")}>
@@ -48,10 +53,11 @@ export function DeleteClientDialog({
           Type <strong>{clientName}</strong> to confirm
           <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} autoComplete="off" required />
         </label>
+        {busy && <p className="panel-muted">Removing galleries and media from Cloudflare… This may take a minute for large clients.</p>}
         {error && <p className="panel-error">{error}</p>}
         <div className="dialog-actions">
-          <button className="panel-button panel-button--danger" type="submit" disabled={busy}>
-            Delete permanently
+          <button className="panel-button panel-button--danger" type="submit" disabled={busy || confirmName.trim().toLowerCase() !== clientName.trim().toLowerCase()}>
+            {busy ? "Deleting…" : "Delete permanently"}
           </button>
           <button className="panel-button-quiet" type="button" onClick={onCancel}>
             Cancel

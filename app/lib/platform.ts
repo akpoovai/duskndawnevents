@@ -8,7 +8,13 @@ import { ForbiddenError, InvalidEventIdError, requireAuthenticatedUser, Unauthor
 import { adminAuth, adminDb } from "./firebase-admin";
 import { r2BucketName, r2Client } from "./r2";
 import { logActivity, listClientActivity } from "./studio/activity";
-import { type EventStatus, normalizeEventStatus, PAYMENT_STATUSES } from "./studio/constants";
+import { markSelectionCompletionNotificationRead, notifySelectionCompleted } from "./studio/admin-notifications";
+import {
+  CLIENT_RELATIONSHIP_STATUSES,
+  type EventStatus,
+  normalizeEventStatus,
+  PAYMENT_STATUSES,
+} from "./studio/constants";
 import { ensureDefaultSubGallery, foldersForClientPortal, listSubGalleries } from "./studio/sub-galleries";
 import { getOrCreateAlbum } from "./studio/albums";
 import { listEventPayments } from "./studio/payments";
@@ -18,6 +24,16 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ROLES = ["photographer", "videographer", "drone", "assistant", "other"] as const;
 const STATUSES = ["enquiry", "quotation_sent", "follow_up", "booking_confirmed", "advance_paid", "upcoming", "event_completed", "photos_uploaded", "client_selection", "selection_completed", "album_design", "client_approval", "printing", "final_delivery", "closed", "cancelled", "pending", "confirmed", "completed"] as const;
+
+export function clientDownloadPermitted(event: Pick<StudioEvent, "downloadsEnabled" | "downloadPermissionStatus">) {
+  return event.downloadsEnabled === true && event.downloadPermissionStatus === "approved";
+}
+
+export function assertClientGalleryUnlocked(event: Pick<StudioEvent, "selectionsLocked">) {
+  if (event.selectionsLocked) {
+    throw new ForbiddenError("Your selection has been submitted. This gallery is locked.");
+  }
+}
 
 export class PlatformError extends Error {
   readonly status: number;
@@ -60,11 +76,21 @@ export type StudioEvent = {
   archived: boolean;
   team: { role: string; name: string }[];
   selectionLimit: number;
+  favouriteLimit: number;
+  favouriteCount: number;
   selectionEnabled: boolean;
   downloadsEnabled: boolean;
+  downloadPermissionStatus: "none" | "pending" | "approved" | "rejected";
+  downloadRequestAt: number | null;
+  downloadResolvedAt: number | null;
+  downloadResolvedBy: string | null;
+  selectionCompletionAckAt: number | null;
   selectionsLocked: boolean;
   selectionCompletedAt: number | null;
   lastSubmittedAt: number | null;
+  galleryReopenedAt: number | null;
+  galleryReopenReason: string;
+  galleryReopenedBy: string | null;
   selectionDeadline: string;
   selectionCount: number;
   mediaCount: number;
@@ -89,6 +115,7 @@ export type ClientProfile = {
   internalNotes: string;
   status: "active" | "inactive";
   galleryStatus: "ongoing_selection" | "album_issued";
+  relationshipStatus?: (typeof CLIENT_RELATIONSHIP_STATUSES)[number];
   archived: boolean;
   profilePhotoKey: string | null;
   createdAt: number;
@@ -237,7 +264,7 @@ function flag(value: unknown, fallback: boolean) {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEvent {
+export function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEvent {
   const totalAmount = Number(data.totalAmount ?? 0);
   const amountPaid = Number(data.amountPaid ?? data.advancePayment ?? 0);
   const advancePayment = amountPaid;
@@ -271,11 +298,25 @@ function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEven
     archived: data.archived === true,
     team: Array.isArray(data.team) ? data.team : [],
     selectionLimit: Number(data.selectionLimit ?? 50),
+    favouriteLimit: Number(data.favouriteLimit ?? 50),
+    favouriteCount: Number(data.favouriteCount ?? 0),
     selectionEnabled: data.selectionEnabled !== false,
     downloadsEnabled: data.downloadsEnabled === true,
+    downloadPermissionStatus: ["none", "pending", "approved", "rejected"].includes(String(data.downloadPermissionStatus))
+      ? (data.downloadPermissionStatus as StudioEvent["downloadPermissionStatus"])
+      : data.downloadsEnabled === true
+        ? "approved"
+        : "none",
+    downloadRequestAt: typeof data.downloadRequestAt === "number" ? data.downloadRequestAt : null,
+    downloadResolvedAt: typeof data.downloadResolvedAt === "number" ? data.downloadResolvedAt : null,
+    downloadResolvedBy: typeof data.downloadResolvedBy === "string" ? data.downloadResolvedBy : null,
+    selectionCompletionAckAt: typeof data.selectionCompletionAckAt === "number" ? data.selectionCompletionAckAt : null,
     selectionsLocked: data.selectionsLocked === true,
     selectionCompletedAt: typeof data.selectionCompletedAt === "number" ? data.selectionCompletedAt : null,
     lastSubmittedAt: typeof data.lastSubmittedAt === "number" ? data.lastSubmittedAt : null,
+    galleryReopenedAt: typeof data.galleryReopenedAt === "number" ? data.galleryReopenedAt : null,
+    galleryReopenReason: typeof data.galleryReopenReason === "string" ? data.galleryReopenReason : "",
+    galleryReopenedBy: typeof data.galleryReopenedBy === "string" ? data.galleryReopenedBy : null,
     selectionDeadline: String(data.selectionDeadline ?? ""),
     selectionCount: Number(data.selectionCount ?? 0),
     mediaCount: Number(data.mediaCount ?? 0),
@@ -286,7 +327,7 @@ function eventFrom(id: string, data: FirebaseFirestore.DocumentData): StudioEven
   };
 }
 
-function clientFrom(id: string, data: FirebaseFirestore.DocumentData): ClientProfile {
+export function clientFrom(id: string, data: FirebaseFirestore.DocumentData): ClientProfile {
   return {
     id,
     bookingId: String(data.bookingId ?? id.slice(0, 8).toUpperCase()),
@@ -302,6 +343,11 @@ function clientFrom(id: string, data: FirebaseFirestore.DocumentData): ClientPro
     internalNotes: String(data.internalNotes ?? ""),
     status: data.status === "inactive" ? "inactive" : "active",
     galleryStatus: data.galleryStatus === "album_issued" ? "album_issued" : "ongoing_selection",
+    relationshipStatus: CLIENT_RELATIONSHIP_STATUSES.includes(
+      data.relationshipStatus as (typeof CLIENT_RELATIONSHIP_STATUSES)[number],
+    )
+      ? (data.relationshipStatus as (typeof CLIENT_RELATIONSHIP_STATUSES)[number])
+      : undefined,
     archived: data.archived === true,
     profilePhotoKey: data.profilePhotoKey ? String(data.profilePhotoKey) : null,
     createdAt: Number(data.createdAt ?? 0),
@@ -314,9 +360,13 @@ export async function listEvents() {
   return snapshot.docs.map((doc) => eventFrom(doc.id, doc.data())).sort((a, b) => a.date.localeCompare(b.date) || b.createdAt - a.createdAt);
 }
 
-async function listClients() {
+export async function listClientProfiles() {
   const snapshot = await adminDb.collection("clients").get();
   return snapshot.docs.map((doc) => clientFrom(doc.id, doc.data())).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+async function listClients() {
+  return listClientProfiles();
 }
 
 function todayKey() {
@@ -325,10 +375,12 @@ function todayKey() {
 
 export async function dashboard(request: Request) {
   const staff = await requireStaff(request);
-  const [clients, events, enquiriesSnap] = await Promise.all([
+  const [clients, events, enquiriesSnap, enquiriesFollowUpSnap, allEnquiriesSnap] = await Promise.all([
     listClients(),
     listEvents(),
     adminDb.collection("enquiries").where("status", "==", "new").get(),
+    adminDb.collection("enquiries").where("status", "==", "follow_up").get(),
+    adminDb.collection("enquiries").get(),
   ]);
   const today = todayKey();
   const active = events.filter((event) => event.status !== "cancelled" && !event.archived);
@@ -338,7 +390,9 @@ export async function dashboard(request: Request) {
   return {
     totalClients: clients.length,
     totalEvents: events.length,
+    totalEnquiries: allEnquiriesSnap.size,
     newEnquiries: enquiriesSnap.size,
+    followUpEnquiries: enquiriesFollowUpSnap.size,
     quotationSent: events.filter((event) => event.status === "quotation_sent").length,
     confirmedBookings: events.filter((event) => event.status === "booking_confirmed" || event.status === "confirmed").length,
     upcoming: active.filter((event) => event.date >= today && !["event_completed", "completed", "closed", "final_delivery"].includes(event.status)).length,
@@ -436,7 +490,7 @@ export async function getClient(request: Request, clientId: string) {
 }
 
 export async function updateClient(request: Request, clientId: string, body: unknown) {
-  await requireStaff(request);
+  const staff = await requireStaff(request);
   if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
   const snapshot = await adminDb.collection("clients").doc(clientId).get();
   if (!snapshot.exists) throw new PlatformError(404, "Client was not found.");
@@ -454,6 +508,9 @@ export async function updateClient(request: Request, clientId: string, body: unk
   const notes = optionalText(record.notes ?? current.notes);
   const internalNotes = optionalText(record.internalNotes ?? current.internalNotes);
   const status = record.status === "inactive" ? "inactive" : "active";
+  const relationshipStatus = CLIENT_RELATIONSHIP_STATUSES.includes(record.relationshipStatus as (typeof CLIENT_RELATIONSHIP_STATUSES)[number])
+    ? (record.relationshipStatus as (typeof CLIENT_RELATIONSHIP_STATUSES)[number])
+    : current.relationshipStatus;
   try {
     await adminAuth.updateUser(clientId, { email, displayName: name, disabled: status === "inactive" });
   } catch (error) {
@@ -474,9 +531,11 @@ export async function updateClient(request: Request, clientId: string, body: unk
     notes,
     internalNotes,
     status,
+    ...(relationshipStatus ? { relationshipStatus } : {}),
     updatedAt,
   });
   await adminDb.collection("users").doc(clientId).set({ role: "client", status, name, email }, { merge: true });
+  await logActivity({ type: "client_updated", clientId, actorUid: staff.uid, actorRole: "staff" });
   if (name !== current.name) {
     const events = await adminDb.collection("events").where("clientId", "==", clientId).get();
     await Promise.all(events.docs.map((doc) => doc.ref.update({ clientName: name, updatedAt })));
@@ -494,6 +553,7 @@ export async function updateClient(request: Request, clientId: string, body: unk
     notes,
     internalNotes,
     status,
+    relationshipStatus,
     updatedAt,
   });
 }
@@ -713,23 +773,38 @@ async function downloadedIds(eventId: string, clientId: string) {
   );
 }
 
-export async function deleteMedia(request: Request, eventId: string, assetId: string) {
+export async function deleteMedia(request: Request, eventId: string, assetId: string, force = false) {
   await ownedEvent(request, eventId);
   if (!ID_PATTERN.test(assetId)) throw new PlatformError(404, "Media was not found.");
   const ref = adminDb.collection("events").doc(eventId).collection("assets").doc(assetId);
   const snapshot = await ref.get();
   if (!snapshot.exists) throw new PlatformError(404, "Media was not found.");
+  const selection = await adminDb.collection("events").doc(eventId).collection("selections").doc(assetId).get();
+  const favourite = await adminDb.collection("events").doc(eventId).collection("favourites").doc(assetId).get();
+  if (!force && (selection.exists || favourite.exists)) {
+    throw new PlatformError(
+      409,
+      selection.exists && favourite.exists
+        ? "This photo is selected and favourited. Confirm forced delete."
+        : selection.exists
+          ? "This photo is in the album selection. Confirm forced delete."
+          : "This photo is favourited. Confirm forced delete.",
+    );
+  }
   const key = snapshot.data()?.key;
   if (typeof key === "string") {
     await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => undefined);
   }
-  const selection = await adminDb.collection("events").doc(eventId).collection("selections").doc(assetId).get();
   await ref.delete();
   await adminDb.collection("uploadAssets").doc(assetId).delete().catch(() => undefined);
   if (selection.exists) await selection.ref.delete();
+  if (favourite.exists) await favourite.ref.delete();
+  const history = await adminDb.collection("events").doc(eventId).collection("downloadHistory").where("assetId", "==", assetId).get();
+  await Promise.all(history.docs.map((doc) => doc.ref.delete()));
   await adminDb.collection("events").doc(eventId).update({
     mediaCount: FieldValue.increment(snapshot.data()?.status === "completed" ? -1 : 0),
     selectionCount: FieldValue.increment(selection.exists ? -1 : 0),
+    favouriteCount: FieldValue.increment(favourite.exists ? -1 : 0),
     updatedAt: Date.now(),
   });
   return { deleted: true };
@@ -759,6 +834,7 @@ export async function clientHome(request: Request) {
     selectionLimit: event.selectionLimit,
     selectionsLocked: event.selectionsLocked,
     selectionEnabled: event.selectionEnabled,
+    selectionCompletedAt: event.selectionCompletedAt,
   }));
   return {
     name: session.name,
@@ -770,6 +846,7 @@ export async function clientHome(request: Request) {
 
 export async function clientGallery(request: Request, eventId: string, subGalleryId?: string) {
   const { session, event } = await clientEvent(request, eventId);
+  assertClientGalleryUnlocked(event);
   if (event.galleryExpiryDate && event.galleryExpiryDate < todayKey()) {
     throw new ForbiddenError("This gallery has expired. Contact the studio for access.");
   }
@@ -804,6 +881,10 @@ export async function clientGallery(request: Request, eventId: string, subGaller
     downloadLimit: event.downloadLimit,
     downloadCount: event.downloadCount,
     downloadsRemaining: event.downloadLimit > 0 ? Math.max(0, event.downloadLimit - event.downloadCount) : null,
+    favouriteCount: favourites.size,
+    favouriteLimit: event.favouriteLimit,
+    favouriteRemaining: Math.max(0, event.favouriteLimit - favourites.size),
+    downloadPermissionStatus: event.downloadPermissionStatus,
   };
 }
 
@@ -844,8 +925,13 @@ export async function toggleSelection(request: Request, eventId: string, body: u
   return { selected, selectedCount: count, remaining: Math.max(0, event.selectionLimit - count), limit: event.selectionLimit };
 }
 
-export async function completeSelection(request: Request, eventId: string) {
-  const { session } = await clientEvent(request, eventId);
+export async function completeSelection(request: Request, eventId: string, body?: unknown) {
+  const { session, event } = await clientEvent(request, eventId);
+  const confirmText =
+    body && typeof body === "object" ? String((body as { confirmText?: unknown }).confirmText ?? "") : "";
+  if (confirmText !== "COMPLETE SELECTION") {
+    throw new PlatformError(400, "Type COMPLETE SELECTION to confirm.");
+  }
   const now = Date.now();
   await adminDb.runTransaction(async (transaction) => {
     const ref = adminDb.collection("events").doc(eventId);
@@ -853,14 +939,32 @@ export async function completeSelection(request: Request, eventId: string) {
     if (!fresh.exists || fresh.data()?.clientId !== session.uid) throw new PlatformError(404, "Event was not found.");
     if (fresh.data()?.selectionEnabled === false) throw new ForbiddenError("Selection is not open for this event.");
     if (fresh.data()?.selectionsLocked === true) throw new ForbiddenError("This selection has already been submitted.");
-    transaction.update(ref, { selectionsLocked: true, selectionCompletedAt: now, lastSubmittedAt: now, status: "selection_completed", updatedAt: now });
+    transaction.update(ref, {
+      selectionsLocked: true,
+      selectionCompletedAt: now,
+      lastSubmittedAt: now,
+      selectionCompletionAckAt: null,
+      status: "selection_completed",
+      updatedAt: now,
+    });
   });
   await logActivity({ type: "selection_completed", clientId: session.uid, eventId, actorUid: session.uid, actorRole: "client" });
+  const [selections, favourites] = await Promise.all([selectedIds(eventId), favouriteIds(eventId)]);
+  await notifySelectionCompleted({
+    eventId,
+    clientId: session.uid,
+    clientName: event.clientName || session.name,
+    eventName: event.name,
+    completedAt: now,
+    albumCount: selections.size,
+    favouriteCount: favourites.size,
+  });
   return { selectionsLocked: true, selectionCompletedAt: now };
 }
 
 export async function toggleFavourite(request: Request, eventId: string, body: unknown) {
   const { session, event } = await clientEvent(request, eventId);
+  assertClientGalleryUnlocked(event);
   if (!body || typeof body !== "object") throw new PlatformError(400, "Favourite details are required.");
   const assetId = (body as { assetId?: unknown }).assetId;
   const favourite = (body as { favourite?: unknown }).favourite;
@@ -870,8 +974,23 @@ export async function toggleFavourite(request: Request, eventId: string, body: u
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
   if (!asset.exists || asset.data()?.status !== "completed") throw new PlatformError(404, "Media was not found.");
   const ref = adminDb.collection("events").doc(eventId).collection("favourites").doc(assetId);
-  if (favourite) await ref.set({ clientId: session.uid, createdAt: Date.now() });
-  else await ref.delete();
+  const favouriteCount = await adminDb.runTransaction(async (transaction) => {
+    const eventRef = adminDb.collection("events").doc(eventId);
+    const fresh = await transaction.get(eventRef);
+    const favSnap = await transaction.get(ref);
+    const locked = fresh.data()?.selectionsLocked === true;
+    if (locked) throw new ForbiddenError("This selection has been submitted and is locked.");
+    const limit = Number(fresh.data()?.favouriteLimit ?? event.favouriteLimit);
+    const count = Number(fresh.data()?.favouriteCount ?? 0);
+    if (favourite && favSnap.exists) return count;
+    if (!favourite && !favSnap.exists) return count;
+    if (favourite && count >= limit) throw new PlatformError(409, "The favourite limit has been reached.");
+    if (favourite) transaction.set(ref, { clientId: session.uid, createdAt: Date.now() });
+    else transaction.delete(ref);
+    const next = count + (favourite ? 1 : -1);
+    transaction.update(eventRef, { favouriteCount: next, updatedAt: Date.now() });
+    return next;
+  });
   await logActivity({
     type: favourite ? "photo_favourited" : "photo_unfavourited",
     clientId: session.uid,
@@ -880,7 +999,7 @@ export async function toggleFavourite(request: Request, eventId: string, body: u
     actorRole: "client",
     metadata: { assetId },
   });
-  return { favourite };
+  return { favourite, favouriteCount, favouriteLimit: event.favouriteLimit, remaining: Math.max(0, event.favouriteLimit - favouriteCount) };
 }
 
 export async function moveMediaAsset(request: Request, eventId: string, assetId: string, subGalleryId: string) {
@@ -936,13 +1055,14 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
   if (!eventSnap.exists) throw new PlatformError(404, "Media was not found.");
   const event = eventFrom(eventId, eventSnap.data() ?? {});
   if (session.role === "client" && event.clientId !== session.uid) throw new PlatformError(404, "Media was not found.");
+  if (session.role === "client") assertClientGalleryUnlocked(event);
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
   const key = asset.data()?.key;
   if (!asset.exists || asset.data()?.status !== "completed" || typeof key !== "string") {
     throw new PlatformError(404, "Media was not found.");
   }
-  if (session.role === "client" && download && !event.downloadsEnabled) {
-    throw new ForbiddenError("Downloads are not enabled for this event.");
+  if (session.role === "client" && download && !clientDownloadPermitted(event)) {
+    throw new ForbiddenError("Download permission has not been approved for this gallery.");
   }
   const isVideo = String(asset.data()?.contentType ?? "").startsWith("video/");
   if (session.role === "client" && download && isVideo && !event.allowVideoDownloads) {

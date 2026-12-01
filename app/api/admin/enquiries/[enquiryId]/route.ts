@@ -1,14 +1,23 @@
 import { handlePlatform, readJson } from "../../../../lib/platform";
 import { convertEnquiry } from "../../../../lib/studio/convert-enquiry";
-import { updateEnquiry } from "../../../../lib/studio/enquiries";
+import { getEnquiry, updateEnquiry } from "../../../../lib/studio/enquiries";
 import { requireStaffSession } from "../../../../lib/studio/session";
+
+export async function GET(request: Request, context: { params: Promise<{ enquiryId: string }> }) {
+  const { enquiryId } = await context.params;
+  return handlePlatform(async () => {
+    await requireStaffSession(request);
+    return getEnquiry(enquiryId);
+  });
+}
 
 export async function PATCH(request: Request, context: { params: Promise<{ enquiryId: string }> }) {
   const { enquiryId } = await context.params;
   return handlePlatform(async () => {
     await requireStaffSession(request);
     const body = await readJson(request);
-    return updateEnquiry(enquiryId, { status: String((body as { status?: unknown }).status ?? "") });
+    const record = body as { status?: string; internalNotes?: string; followUpNotes?: string };
+    return updateEnquiry(enquiryId, record);
   });
 }
 

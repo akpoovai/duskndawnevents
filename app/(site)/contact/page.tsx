@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Image from "next/image";
-import { EnquiryForm } from "../../components/enquiry-form";
+import { Suspense } from "react";
+import { EnquiryContactSection } from "../../components/enquiry-contact-section";
 import { connect, contact } from "../../content/site";
 
 export const metadata: Metadata = {
@@ -13,7 +14,13 @@ export default function ContactPage() {
     <main className="inner-page reach-page">
       <div className="reach-layout">
         <figure className="reach-photo">
-          <Image src={connect.image.src} alt={connect.image.alt || "A celebration photographed by Dusk & Dawn Events"} fill sizes="(max-width: 900px) 100vw, 46vw" style={{ objectFit: "cover" }} />
+          <Image
+            src={connect.image.src}
+            alt={connect.image.alt || "A celebration photographed by Dusk & Dawn Events"}
+            fill
+            sizes="(max-width: 900px) 100vw, 46vw"
+            style={{ objectFit: "cover" }}
+          />
         </figure>
         <div className="reach-copy">
           <h1>Get in touch with us.</h1>
@@ -21,7 +28,9 @@ export default function ContactPage() {
             {contact.phoneDisplay}
           </a>
           <p>{connect.lead}</p>
-          <EnquiryForm />
+          <Suspense fallback={<p className="reach-thanks">Loading enquiry form…</p>}>
+            <EnquiryContactSection />
+          </Suspense>
           <div className="reach-meta">
             <div>
               <h2>E-mail</h2>

@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { ENQUIRY_STATUS_LABELS, ENQUIRY_STATUS_OPTIONS } from "../../../lib/panel-constants";
 import { usePortalContext } from "../../../components/panel/portal";
 
 type Enquiry = {
@@ -10,9 +12,8 @@ type Enquiry = {
   phone: string;
   eventType: string;
   eventDate: string;
-  location: string;
+  servicesInterestedIn: string;
   status: string;
-  message: string;
   createdAt: number;
 };
 
@@ -20,17 +21,25 @@ export default function EnquiriesPage() {
   const { call, session } = usePortalContext();
   const [rows, setRows] = useState<Enquiry[]>([]);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
-  const [credentials, setCredentials] = useState<{ email: string; password: string; clientId: string; eventId: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("all");
 
-  function load() {
-    return call("/api/admin/enquiries").then((data) => setRows(data as unknown as Enquiry[]));
-  }
+  const load = useCallback(
+    async (search = query, statusFilter = status) => {
+      const params = new URLSearchParams();
+      if (search.trim()) params.set("q", search.trim());
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      const path = params.size ? `/api/admin/enquiries?${params}` : "/api/admin/enquiries";
+      const data = await call(path);
+      setRows(data as unknown as Enquiry[]);
+    },
+    [call, query, status],
+  );
 
   useEffect(() => {
     if (!session) return;
     load().catch((reason) => setError(reason.message));
-  }, [session]);
+  }, [session, load]);
 
   return (
     <>
@@ -40,57 +49,56 @@ export default function EnquiriesPage() {
           <h1>Website leads</h1>
         </div>
       </header>
-      {message && <p className="panel-success">{message}</p>}
+      <form
+        className="panel-form panel-form--compact"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = String(new FormData(e.currentTarget).get("q") ?? "");
+          setQuery(value);
+          load(value, status).catch((reason) => setError(reason.message));
+        }}
+      >
+        <label className="panel-span">
+          Search
+          <input name="q" placeholder="Name, email, phone, event type…" defaultValue={query} />
+        </label>
+        <label>
+          Status
+          <select
+            value={status}
+            onChange={(e) => {
+              const next = e.target.value;
+              setStatus(next);
+              load(query, next).catch((reason) => setError(reason.message));
+            }}
+          >
+            <option value="all">All</option>
+            {ENQUIRY_STATUS_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="panel-button-quiet" type="submit">
+          Apply
+        </button>
+      </form>
       {error && <p className="panel-error">{error}</p>}
-      {credentials && (
-        <section className="panel-section">
-          <p>Converted. Client ID: {credentials.clientId}</p>
-          <p>Email: {credentials.email}</p>
-          <p>Temporary password: {credentials.password}</p>
-          <button className="panel-button" onClick={() => navigator.clipboard.writeText(`Email: ${credentials.email}\nPassword: ${credentials.password}`)}>Copy credentials</button>
-        </section>
-      )}
-      <div className="panel-list">
-        {rows.length === 0 && <p className="panel-status">No enquiries yet.</p>}
+      <div className="compact-card-grid">
+        {rows.length === 0 && <p className="panel-status">No enquiries in this view.</p>}
         {rows.map((row) => (
-          <article className="panel-section" key={row.id}>
-            <strong>{row.name}</strong>
-            <p>{row.email} · {row.phone}</p>
-            <p>{row.eventType}{row.eventDate ? ` · ${row.eventDate}` : ""}{row.location ? ` · ${row.location}` : ""}</p>
-            <p>{row.message}</p>
-            <span className="tag">{row.status}</span>
-            <div>
-              {row.status !== "converted" && (
-                <>
-                  <button
-                    className="panel-button-quiet"
-                    onClick={() =>
-                      call(`/api/admin/enquiries/${row.id}`, { method: "POST" })
-                        .then((result) => {
-                          setCredentials({
-                            email: row.email,
-                            password: String(result.temporaryPassword ?? ""),
-                            clientId: String(result.clientId),
-                            eventId: String(result.eventId),
-                          });
-                          setMessage("Enquiry converted to client and event.");
-                          load();
-                        })
-                        .catch((reason) => setError(reason.message))
-                    }
-                  >
-                    Convert to client
-                  </button>
-                  <button
-                    className="panel-button-quiet"
-                    onClick={() => call(`/api/admin/enquiries/${row.id}`, { method: "PATCH", body: JSON.stringify({ status: "contacted" }) }).then(() => load())}
-                  >
-                    Mark contacted
-                  </button>
-                </>
-              )}
-            </div>
-          </article>
+          <Link className="compact-gallery-card" href={`/admin/enquiries/${row.id}`} key={row.id}>
+            <h2>{row.name}</h2>
+            <p className="panel-kicker">
+              {row.eventType}
+              {row.eventDate ? ` · ${row.eventDate}` : ""}
+            </p>
+            <p>{row.servicesInterestedIn || "—"}</p>
+            <p>{row.phone}</p>
+            <span className="tag">{ENQUIRY_STATUS_LABELS[row.status] ?? row.status}</span>
+            <span className="panel-kicker">{new Date(row.createdAt).toLocaleString()}</span>
+          </Link>
         ))}
       </div>
     </>

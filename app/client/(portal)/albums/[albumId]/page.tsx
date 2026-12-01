@@ -1,0 +1,116 @@
+"use client";
+
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useCallback, useEffect, useState } from "react";
+import { AlbumViewer, type AlbumViewerPage } from "../../../../components/panel/album-viewer";
+import {
+  ALBUM_PRODUCTION_STATUS_LABELS,
+  ALBUM_REVIEW_STATUS_LABELS,
+} from "../../../../lib/panel-constants";
+import { usePortalContext } from "../../../../components/panel/portal";
+
+type Album = {
+  id: string;
+  title: string;
+  eventName: string;
+  reviewStatus: string;
+  productionStatus: string;
+  approvalProgress: { approved: number; total: number; changes: number; awaiting: number };
+  productionHistory: { status: string; at: number }[];
+};
+
+export default function ClientAlbumReviewPage() {
+  const { call, session } = usePortalContext();
+  const albumId = String(useParams().albumId ?? "");
+  const [album, setAlbum] = useState<Album | null>(null);
+  const [pages, setPages] = useState<AlbumViewerPage[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const data = await call(`/api/client/albums/${albumId}`);
+    setAlbum(data.album as Album);
+    setPages(
+      ((data.pages as AlbumViewerPage[]) ?? []).map((page) => ({
+        ...page,
+        imageUrl: (page as { imageUrl?: string }).imageUrl ?? null,
+      })),
+    );
+  }, [albumId, call]);
+
+  useEffect(() => {
+    if (!session || !albumId) return;
+    load().catch((reason) => setError(reason.message));
+  }, [session, albumId, load]);
+
+  async function pageAction(action: "approve" | "request_changes", pageId: string, comment = "") {
+    await call(`/api/client/albums/${albumId}`, {
+      method: "POST",
+      body: JSON.stringify({ action, pageId, comment }),
+    });
+    await load();
+  }
+
+  async function finalApproval() {
+    if (!window.confirm("Final approval confirms the album is ready for production. Continue?")) return;
+    setBusy(true);
+    try {
+      await call(`/api/client/albums/${albumId}`, { method: "POST", body: JSON.stringify({ action: "final_approval" }) });
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Request failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!album) return <p className="panel-status">Opening album…</p>;
+
+  const canFinalApprove = album.reviewStatus === "awaiting_final_approval";
+
+  const productionSteps = ["sent_for_printing", "printing", "ready", "delivered"] as const;
+
+  return (
+    <>
+      <header className="panel-head panel-head--split">
+        <div>
+          <p className="panel-kicker">{album.eventName}</p>
+          <h1>{album.title}</h1>
+          <p>{ALBUM_REVIEW_STATUS_LABELS[album.reviewStatus] ?? album.reviewStatus}</p>
+        </div>
+        <Link className="panel-button-quiet" href="/client/albums">
+          All albums
+        </Link>
+      </header>
+
+      {error && <p className="panel-error">{error}</p>}
+
+      {album.reviewStatus === "finally_approved" && (
+        <section className="panel-section album-production-track album-production-track--client">
+          {productionSteps.map((step) => (
+            <span key={step} className={album.productionStatus === step ? "is-active" : ""}>
+              {ALBUM_PRODUCTION_STATUS_LABELS[step]}
+            </span>
+          ))}
+        </section>
+      )}
+
+      <AlbumViewer
+        pages={pages}
+        mode="client"
+        onApprove={(pageId) => pageAction("approve", pageId)}
+        onRequestChanges={(pageId, comment) => pageAction("request_changes", pageId, comment)}
+      />
+
+      {canFinalApprove && (
+        <section className="panel-section">
+          <p className="panel-kicker">All pages are approved</p>
+          <button className="panel-button" type="button" disabled={busy} onClick={() => void finalApproval()}>
+            Final album approval
+          </button>
+        </section>
+      )}
+    </>
+  );
+}

@@ -50,7 +50,23 @@ function putFile(url: string, body: Blob, type: string, onProgress: (loaded: num
   });
 }
 
-export function Uploader({ eventId, call, onUploaded, subGalleryId = "main" }: { eventId: string; call: Call; onUploaded: () => void; subGalleryId?: string }) {
+export function Uploader({
+  eventId,
+  call,
+  onUploaded,
+  subGalleryId = "main",
+  replaceAssetId,
+  onReplaceCancelled,
+  galleryLocked,
+}: {
+  eventId: string;
+  call: Call;
+  onUploaded: () => void;
+  subGalleryId?: string;
+  replaceAssetId?: string;
+  onReplaceCancelled?: () => void;
+  galleryLocked?: boolean;
+}) {
   const [items, setItems] = useState<Item[]>([]);
   const stops = useRef(new Map<string, { aborted: boolean; abort: () => void }>());
 
@@ -86,6 +102,7 @@ export function Uploader({ eventId, call, onUploaded, subGalleryId = "main" }: {
           contentLength: item.file.size,
           filename: item.file.name,
           subGalleryId,
+          ...(replaceAssetId ? { replaceAssetId } : {}),
         }),
       });
       if (typeof started.assetId === "string") {
@@ -124,6 +141,7 @@ export function Uploader({ eventId, call, onUploaded, subGalleryId = "main" }: {
         await call(`/api/uploads/${started.assetId}/complete`, { method: "POST", body: "{}" });
       }
       setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "done", progress: 1 } : entry)));
+      if (replaceAssetId) setItems([]);
       onUploaded();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Upload failed.";
@@ -141,22 +159,52 @@ export function Uploader({ eventId, call, onUploaded, subGalleryId = "main" }: {
     setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "cancelled" } : entry)));
   }
 
+  const replaceMode = Boolean(replaceAssetId);
+
   return (
     <section className="panel-section">
-      <p className="panel-kicker">Upload</p>
+      <p className="panel-kicker">{replaceMode ? "Replace photo" : "Upload"}</p>
+      {galleryLocked && !replaceMode && (
+        <p className="panel-kicker panel-kicker--muted">
+          Client selection is locked. New uploads are saved for the studio only and stay hidden from the client until you reopen the
+          gallery.
+        </p>
+      )}
+      {replaceMode && (
+        <p className="panel-status">
+          The corrected file will replace the existing photo. Client favourites and album selections will stay linked to the same photo.
+        </p>
+      )}
       <div
         className="drop"
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => {
           event.preventDefault();
-          addFiles(event.dataTransfer.files);
+          const files = event.dataTransfer.files;
+          if (replaceMode && files.length) addFiles([files[0]]);
+          else addFiles(files);
         }}
       >
-        <p>Drop photographs or films here</p>
+        <p>{replaceMode ? "Drop the replacement file here" : "Drop photographs or films here"}</p>
         <label className="panel-button">
           Browse files
-          <input className="visually-hidden" type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/quicktime,.mov" onChange={(event) => event.target.files && addFiles(event.target.files)} />
+          <input
+            className="visually-hidden"
+            type="file"
+            multiple={!replaceMode}
+            accept="image/jpeg,image/png,image/webp,image/heic,image/heif,video/mp4,video/quicktime,.mov"
+            onChange={(event) => {
+              if (!event.target.files) return;
+              if (replaceMode) addFiles([event.target.files[0]]);
+              else addFiles(event.target.files);
+            }}
+          />
         </label>
+        {replaceMode && onReplaceCancelled && (
+          <button type="button" className="panel-button-quiet" onClick={onReplaceCancelled}>
+            Cancel replace
+          </button>
+        )}
       </div>
       {items.length > 0 && (
         <div className="progress" aria-label="Overall upload progress">

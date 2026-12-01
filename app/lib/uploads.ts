@@ -63,6 +63,8 @@ type AssetRecord = {
   expiresAt: number;
   failureCode: string | null;
   subGalleryId: string;
+  replacesAsset?: boolean;
+  previousStorageKey?: string | null;
 };
 
 export class UploadRequestError extends Error {
@@ -173,12 +175,14 @@ export async function completeUpload(request: Request, assetId: string, body: un
     await completeMultipart(asset, body);
   }
   await verifyStoredObject(asset);
-  await markCompleted(asset);
-  await adminDb
-    .collection("events")
-    .doc(asset.eventId)
-    .update({ mediaCount: FieldValue.increment(1), updatedAt: Date.now() })
-    .catch(() => undefined);
+  const replaced = await markCompleted(asset);
+  if (!replaced) {
+    await recordStaffUploadCompleted(asset.eventId);
+  } else if (replaced.previousStorageKey && replaced.previousStorageKey !== replaced.key) {
+    await r2Client
+      .send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: replaced.previousStorageKey }))
+      .catch(() => undefined);
+  }
   return publicAsset({ ...asset, status: "completed" });
 }
 
@@ -223,6 +227,8 @@ function parseInitBody(body: unknown) {
   if (contentLength > fileType.maxBytes) {
     throw new UploadRequestError(400, "File exceeds the maximum upload size.");
   }
+  const replaceAssetId =
+    typeof record.replaceAssetId === "string" && ASSET_ID_PATTERN.test(record.replaceAssetId) ? record.replaceAssetId : undefined;
   return {
     eventId,
     idempotencyKey,
@@ -231,6 +237,7 @@ function parseInitBody(body: unknown) {
     filename: displayFilename(record.filename),
     fileType,
     subGalleryId,
+    replaceAssetId,
   };
 }
 
@@ -258,6 +265,7 @@ async function reserveAsset(
     filename: string;
     fileType: FileType;
     subGalleryId: string;
+    replaceAssetId?: string;
   },
 ) {
   const idempotencyRef = adminDb
@@ -285,7 +293,23 @@ async function reserveAsset(
       return { asset };
     }
 
-    const assetId = crypto.randomUUID();
+    let previousStorageKey: string | null = null;
+    let createdAt = Date.now();
+    let subGalleryId = input.subGalleryId;
+    const assetId = input.replaceAssetId ?? crypto.randomUUID();
+    if (input.replaceAssetId) {
+      const existingSnap = await transaction.get(assetDocument(input.eventId, assetId));
+      if (!existingSnap.exists || existingSnap.data()?.status !== "completed") {
+        throw new UploadRequestError(409, "Only completed gallery photos can be replaced.");
+      }
+      const existingKey = existingSnap.data()?.key;
+      if (typeof existingKey !== "string" || !existingKey.length) {
+        throw new UploadRequestError(409, "This photo cannot be replaced.");
+      }
+      previousStorageKey = existingKey;
+      createdAt = Number(existingSnap.data()?.createdAt ?? createdAt);
+      subGalleryId = String(existingSnap.data()?.subGalleryId ?? subGalleryId);
+    }
     const now = Date.now();
     const mode: UploadMode = input.fileType.kind === "video" && input.contentLength > SINGLE_PUT_MAX ? "multipart" : "single";
     const asset: AssetRecord = {
@@ -301,22 +325,23 @@ async function reserveAsset(
       partSize: mode === "multipart" ? PART_SIZE : null,
       partCount: mode === "multipart" ? Math.ceil(input.contentLength / PART_SIZE) : null,
       originalFilename: input.filename,
-      subGalleryId: input.subGalleryId,
+      subGalleryId,
       createdBy: uid,
       idempotencyKey: input.idempotencyKey,
-      createdAt: now,
+      createdAt,
       updatedAt: now,
       completedAt: null,
       expiresAt: now + SESSION_MS,
       failureCode: null,
+      ...(input.replaceAssetId ? { replacesAsset: true, previousStorageKey } : {}),
     };
     transaction.set(idempotencyRef, { assetId, uid, createdAt: now });
     transaction.set(assetDocument(input.eventId, assetId), asset);
-    transaction.set(adminDb.collection("uploadAssets").doc(assetId), {
-      eventId: input.eventId,
-      uid,
-      createdAt: now,
-    });
+    transaction.set(
+      adminDb.collection("uploadAssets").doc(assetId),
+      { eventId: input.eventId, uid, createdAt: input.replaceAssetId ? createdAt : now },
+      { merge: true },
+    );
     return { asset };
   });
 }
@@ -529,7 +554,18 @@ async function verifyStoredObject(asset: AssetRecord) {
   }
 }
 
-async function markCompleted(asset: AssetRecord) {
+type ReplaceCleanup = { previousStorageKey: string | null; key: string };
+
+/** Staff uploads must never change client selection lock/completion fields — only media count. */
+async function recordStaffUploadCompleted(eventId: string) {
+  await adminDb
+    .collection("events")
+    .doc(eventId)
+    .update({ mediaCount: FieldValue.increment(1), updatedAt: Date.now() });
+}
+
+async function markCompleted(asset: AssetRecord): Promise<ReplaceCleanup | null> {
+  let replaced: ReplaceCleanup | null = null;
   await adminDb.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(assetDocument(asset.eventId, asset.assetId));
     const current = parseAsset(snapshot.data(), asset.eventId, asset.assetId);
@@ -538,13 +574,23 @@ async function markCompleted(asset: AssetRecord) {
     if (current.status !== "uploading") {
       throw new UploadRequestError(409, "This upload can no longer be completed.");
     }
+    const isReplace = current.replacesAsset === true;
+    if (isReplace) {
+      replaced = {
+        previousStorageKey: current.previousStorageKey ?? null,
+        key: current.key,
+      };
+    }
     transaction.update(assetDocument(asset.eventId, asset.assetId), {
       status: "completed",
       completedAt: Date.now(),
       updatedAt: Date.now(),
       failureCode: null,
+      replacesAsset: FieldValue.delete(),
+      previousStorageKey: FieldValue.delete(),
     });
   });
+  return replaced as ReplaceCleanup | null;
 }
 
 async function markAborted(asset: AssetRecord) {
@@ -729,6 +775,11 @@ function parseAsset(data: FirebaseFirestore.DocumentData | undefined, eventId: s
   if (failureCode !== null && typeof failureCode !== "string") return null;
   if (typeof data.originalFilename !== "string") return null;
 
+  const subGalleryId = typeof data.subGalleryId === "string" ? data.subGalleryId : "main";
+  const replacesAsset = data.replacesAsset === true ? true : undefined;
+  const previousStorageKey =
+    typeof data.previousStorageKey === "string" && data.previousStorageKey.length > 0 ? data.previousStorageKey : null;
+
   return {
     eventId,
     assetId,
@@ -749,7 +800,8 @@ function parseAsset(data: FirebaseFirestore.DocumentData | undefined, eventId: s
     completedAt,
     expiresAt,
     failureCode,
-    subGalleryId: typeof data.subGalleryId === "string" ? data.subGalleryId : "main",
+    subGalleryId,
+    ...(replacesAsset ? { replacesAsset: true, previousStorageKey } : {}),
   };
 }
 

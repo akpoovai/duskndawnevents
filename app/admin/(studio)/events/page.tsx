@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { usePortalContext } from "../../../components/panel/portal";
 
 type EventRow = { id: string; name: string; clientName: string; date: string; status: string; location: string };
@@ -11,9 +11,11 @@ type ClientRow = { id: string; name: string; phone: string };
 export default function EventsPage() {
   const { call, session } = usePortalContext();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const presetClientId = searchParams.get("clientId") ?? "";
   const [events, setEvents] = useState<EventRow[]>([]);
   const [clients, setClients] = useState<ClientRow[]>([]);
-  const [selectedClientId, setSelectedClientId] = useState("");
+  const [selectedClientId, setSelectedClientId] = useState(presetClientId);
   const [clientPhone, setClientPhone] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -33,6 +35,10 @@ export default function EventsPage() {
     setEvents(eventData as unknown as EventRow[]);
     setClients(clientData as unknown as ClientRow[]);
   }
+
+  useEffect(() => {
+    if (presetClientId) setSelectedClientId(presetClientId);
+  }, [presetClientId]);
 
   useEffect(() => {
     if (!session) return;

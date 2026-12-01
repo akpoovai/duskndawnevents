@@ -5,6 +5,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { adminDb } from "../firebase-admin";
 import { r2BucketName, r2Client } from "../r2";
 import { ForbiddenError } from "../auth-server";
+import { assertClientGalleryUnlocked, clientDownloadPermitted, eventFrom } from "../platform";
 import { logActivity } from "./activity";
 
 export type DownloadJob = {
@@ -42,7 +43,16 @@ export async function createDownloadJob(input: {
   subGalleryId?: string | null;
   selectedOnly?: boolean;
 }) {
-  const snapshot = await adminDb.collection("events").doc(input.eventId).collection("assets").where("status", "==", "completed").get();
+  const eventRef = adminDb.collection("events").doc(input.eventId);
+  const eventSnap = await eventRef.get();
+  if (!eventSnap.exists) throw new ForbiddenError("Event was not found.");
+  const event = eventFrom(input.eventId, eventSnap.data() ?? {});
+  if (event.clientId !== input.clientId) throw new ForbiddenError("Event was not found.");
+  assertClientGalleryUnlocked(event);
+  if (!clientDownloadPermitted(event)) {
+    throw new ForbiddenError("Download permission has not been approved for this gallery.");
+  }
+  const snapshot = await eventRef.collection("assets").where("status", "==", "completed").get();
   let docs = snapshot.docs;
   if (input.selectedOnly || input.type === "selected") {
     const selections = await adminDb.collection("events").doc(input.eventId).collection("selections").get();
@@ -52,9 +62,7 @@ export async function createDownloadJob(input: {
     docs = docs.filter((doc) => String(doc.data().subGalleryId ?? "main") === input.subGalleryId);
   }
   const manifest = await signedManifest(input.eventId, docs);
-  const eventRef = adminDb.collection("events").doc(input.eventId);
-  const eventSnap = await eventRef.get();
-  const downloadLimit = Number(eventSnap.data()?.downloadLimit ?? 0);
+  const downloadLimit = event.downloadLimit;
   const fileCount = manifest.length;
   if (downloadLimit > 0 && fileCount > 0) {
     await adminDb.runTransaction(async (transaction) => {

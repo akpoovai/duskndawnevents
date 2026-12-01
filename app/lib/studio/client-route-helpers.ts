@@ -1,1 +1,1 @@
-export { clientEvent, handlePlatform, readJson } from "../platform";
+export { assertClientGalleryUnlocked, clientEvent, handlePlatform, readJson } from "../platform";

@@ -16,6 +16,14 @@ type FolderRow = {
 type GalleryRow = {
   eventId: string;
   name: string;
+  selectionLimit: number;
+  favouriteLimit: number;
+  selectionCount: number;
+  favouriteCount: number;
+  downloadPermissionStatus?: string;
+  downloadRequestAt?: number | null;
+  unseenSelectionCompletion?: boolean;
+  selectionCompletedAt?: number | null;
   folders: FolderRow[];
 };
 
@@ -87,9 +95,41 @@ export default function ManageClientDetailPage() {
       </header>
       {message && <p className="panel-success">{message}</p>}
       {error && <p className="panel-error">{error}</p>}
+      {galleries.length === 0 && <p className="panel-status">No galleries for this client yet.</p>}
       {galleries.map((gallery) => (
-        <section className="panel-section" key={gallery.eventId}>
-          <p className="panel-kicker">{gallery.name}</p>
+        <section className="panel-section manage-client-gallery-block" key={gallery.eventId}>
+          <h2 className="manage-client-gallery-title">{gallery.name}</h2>
+          <div className="manage-client-gallery-tags">
+            {gallery.unseenSelectionCompletion && (
+              <span className="nav-badge" aria-label="Selection completed — not yet seen" />
+            )}
+            {gallery.downloadPermissionStatus === "pending" && (
+              <span className="tag tag--pending">Download request pending</span>
+            )}
+          </div>
+          {gallery.unseenSelectionCompletion && gallery.selectionCompletedAt ? (
+            <p className="panel-kicker panel-kicker--alert">
+              Selection completed {new Date(gallery.selectionCompletedAt).toLocaleString()} — not yet seen
+            </p>
+          ) : null}
+          {gallery.downloadPermissionStatus === "pending" && gallery.downloadRequestAt ? (
+            <p className="panel-kicker">Download requested {new Date(gallery.downloadRequestAt).toLocaleString()}</p>
+          ) : null}
+          <p className="panel-kicker">
+            Favourites {gallery.favouriteCount ?? 0}/{gallery.favouriteLimit ?? 50} · Album{" "}
+            {gallery.selectionCount ?? 0}/{gallery.selectionLimit ?? 50}
+          </p>
+          <div className="panel-actions manage-client-gallery-actions">
+            <Link className="panel-button" href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}`}>
+              Manage gallery
+            </Link>
+            <Link
+              className="panel-button-quiet"
+              href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}?tab=settings`}
+            >
+              Edit limits
+            </Link>
+          </div>
           <div className="folder-card-grid">
             {gallery.folders.map((folder) => (
               <Link
@@ -114,9 +154,10 @@ export default function ManageClientDetailPage() {
               method: "DELETE",
               body: JSON.stringify(payload),
             });
-            if (result.partial) {
-              setError(String(result.message ?? "Deletion finished with errors."));
+            if (result.partial || result.success === false) {
+              throw new Error(String(result.message ?? "Deletion finished with errors. Review deletion logs and retry if needed."));
             }
+            setDeleteOpen(false);
             router.replace("/admin/manage-clients");
           }}
         />

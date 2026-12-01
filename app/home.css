@@ -828,6 +828,17 @@ h2,
   margin-top: 273px;
 }
 
+.connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.button--enquire {
+  background: rgba(255, 255, 255, 0.16);
+}
+
 .connect-lead {
   max-width: 488px;
   margin: 0;

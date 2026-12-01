@@ -87,9 +87,14 @@ export function ConnectSection() {
         <h1>{connect.title}</h1>
         <div className="connect-row">
           <p className="eyebrow connect-lead">{connect.lead}</p>
-          <a className="button button--on-photo" href={connect.href}>
-            {connect.cta}
-          </a>
+          <div className="connect-actions">
+            <a className="button button--on-photo" href={connect.href}>
+              {connect.cta}
+            </a>
+            <Link className="button button--on-photo button--enquire" href="/contact">
+              Enquire
+            </Link>
+          </div>
         </div>
       </div>
     </section>

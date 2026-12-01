@@ -54,9 +54,34 @@ function subGalleryFrom(id: string, data: FirebaseFirestore.DocumentData): SubGa
   };
 }
 
+async function assertUniqueFolderName(eventId: string, name: string, exceptId?: string) {
+  const normalized = name.trim().toLowerCase();
+  const snapshot = await adminDb.collection("events").doc(eventId).collection("subGalleries").get();
+  for (const doc of snapshot.docs) {
+    if (exceptId && doc.id === exceptId) continue;
+    if (String(doc.data().name ?? "").trim().toLowerCase() === normalized) {
+      throw new Error("A folder with this name already exists.");
+    }
+  }
+}
+
+export async function countFolderAssets(eventId: string, subGalleryId: string) {
+  const snapshot = await adminDb
+    .collection("events")
+    .doc(eventId)
+    .collection("assets")
+    .where("subGalleryId", "==", subGalleryId)
+    .get();
+  return snapshot.docs.filter((doc) => {
+    const status = String(doc.data().status ?? "");
+    return status === "completed" || status === "uploading" || status === "pending";
+  }).length;
+}
+
 export async function createSubGallery(eventId: string, name: string, date?: string) {
   const trimmed = name.trim().slice(0, 120);
-  if (!trimmed) throw new Error("Sub-gallery name is required.");
+  if (!trimmed) throw new Error("Folder name is required.");
+  await assertUniqueFolderName(eventId, trimmed);
   const folderDateValue = date ? folderDate(date) : "";
   const snapshot = await adminDb.collection("events").doc(eventId).collection("subGalleries").get();
   const sortOrder = snapshot.size;
@@ -70,9 +95,14 @@ export async function createSubGallery(eventId: string, name: string, date?: str
 export async function updateSubGallery(eventId: string, subGalleryId: string, patch: Partial<SubGallery> & { date?: string }) {
   const ref = adminDb.collection("events").doc(eventId).collection("subGalleries").doc(subGalleryId);
   const snap = await ref.get();
-  if (!snap.exists) throw new Error("Sub-gallery not found.");
+  if (!snap.exists) throw new Error("Folder not found.");
+  const nextName = patch.name ? patch.name.trim().slice(0, 120) : "";
+  if (patch.name !== undefined) {
+    if (!nextName) throw new Error("Folder name is required.");
+    await assertUniqueFolderName(eventId, nextName, subGalleryId);
+  }
   await ref.update({
-    ...(patch.name ? { name: patch.name.trim().slice(0, 120) } : {}),
+    ...(patch.name ? { name: nextName } : {}),
     ...(patch.date !== undefined ? { date: folderDate(patch.date) } : {}),
     ...(typeof patch.sortOrder === "number" ? { sortOrder: patch.sortOrder } : {}),
     ...(typeof patch.allowSelection === "boolean" ? { allowSelection: patch.allowSelection } : {}),
@@ -89,12 +119,16 @@ export function foldersForClientPortal(folders: SubGallery[]) {
 }
 
 export async function deleteSubGallery(eventId: string, subGalleryId: string) {
-  if (subGalleryId === "main") throw new Error("The main gallery cannot be deleted.");
+  if (subGalleryId === "main") throw new Error("The main folder cannot be deleted.");
   const ref = adminDb.collection("events").doc(eventId).collection("subGalleries").doc(subGalleryId);
   const snap = await ref.get();
   if (!snap.exists) throw new Error("Folder not found.");
-  const assets = await adminDb.collection("events").doc(eventId).collection("assets").where("subGalleryId", "==", subGalleryId).limit(1).get();
-  if (!assets.empty) throw new Error("Move or delete files in this folder first.");
+  const photoCount = await countFolderAssets(eventId, subGalleryId);
+  if (photoCount > 0) {
+    throw new Error(
+      `This folder contains ${photoCount} photo${photoCount === 1 ? "" : "s"}. Move or delete them before deleting the folder.`,
+    );
+  }
   await ref.delete();
   return { deleted: true };
 }

@@ -96,6 +96,7 @@ export const navRight: NavItem[] = [
       href: `/portfolio/${category.slug}`,
     })),
   },
+  { label: "Packages & Services", href: "/packages-and-services" },
   { label: "Contact", href: "/contact" },
 ];
 
