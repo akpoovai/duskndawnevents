@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { DeleteClientDialog } from "../../../../components/panel/delete-client-dialog";
 import { usePortalContext } from "../../../../components/panel/portal";
+import "./client-detail.css";
 
 type FolderRow = {
   id: string;
@@ -13,72 +14,156 @@ type FolderRow = {
   selectedCount: number;
 };
 
+type GalleryStatus = "ongoing_selection" | "album_issued";
+
 type GalleryRow = {
   eventId: string;
   name: string;
+  date: string;
   selectionLimit: number;
   favouriteLimit: number;
   selectionCount: number;
   favouriteCount: number;
+  selectionEnabled?: boolean;
+  selectionsLocked?: boolean;
+  selectionCompletedAt?: number | null;
   downloadPermissionStatus?: string;
   downloadRequestAt?: number | null;
   unseenSelectionCompletion?: boolean;
-  selectionCompletedAt?: number | null;
   folders: FolderRow[];
 };
+
+type ClientRecord = {
+  name: string;
+  email: string;
+  phone: string;
+  createdAt: number;
+  galleryStatus: GalleryStatus;
+};
+
+const STATUS_LABEL: Record<GalleryStatus, string> = {
+  ongoing_selection: "Ongoing selection",
+  album_issued: "Album issued",
+};
+
+function formatDay(value: string) {
+  if (!value) return "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function formatCreated(value: number) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  }).format(new Date(value));
+}
+
+function selectionStatus(gallery: GalleryRow) {
+  if (gallery.unseenSelectionCompletion) return { label: "To review", tone: "review" };
+  if (gallery.selectionsLocked || gallery.selectionCompletedAt) return { label: "Selection completed", tone: "completed" };
+  if (gallery.selectionEnabled === false) return { label: "Selection closed", tone: "closed" };
+  return { label: "Selection open", tone: "open" };
+}
+
+function downloadLabel(status?: string) {
+  if (status === "pending") return "Download request";
+  if (status === "approved") return "Downloads approved";
+  if (status === "rejected") return "Downloads declined";
+  return "";
+}
 
 export default function ManageClientDetailPage() {
   const params = useParams<{ clientId: string }>();
   const router = useRouter();
   const { call, session } = usePortalContext();
-  const [clientName, setClientName] = useState("");
-  const [galleryStatus, setGalleryStatus] = useState<"ongoing_selection" | "album_issued">("ongoing_selection");
+  const [client, setClient] = useState<ClientRecord | null>(null);
   const [galleries, setGalleries] = useState<GalleryRow[]>([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     const data = await call(`/api/admin/manage-clients/${params.clientId}`);
-    const payload = data as {
-      client: { name: string; galleryStatus: "ongoing_selection" | "album_issued" };
-      galleries: GalleryRow[];
-    };
-    setClientName(payload.client.name);
-    setGalleryStatus(payload.client.galleryStatus ?? "ongoing_selection");
+    const payload = data as { client: ClientRecord; galleries: GalleryRow[] };
+    setClient({
+      name: payload.client.name ?? "",
+      email: payload.client.email ?? "",
+      phone: payload.client.phone ?? "",
+      createdAt: Number(payload.client.createdAt ?? 0),
+      galleryStatus: payload.client.galleryStatus === "album_issued" ? "album_issued" : "ongoing_selection",
+    });
     setGalleries(payload.galleries ?? []);
   }, [call, params.clientId]);
 
   useEffect(() => {
     if (!session) return;
-    load().catch((reason) => setError(reason.message));
+    setLoading(true);
+    load()
+      .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load this client."))
+      .finally(() => setLoading(false));
   }, [session, load]);
 
+  const overview = useMemo(() => {
+    return {
+      galleries: galleries.length,
+      selected: galleries.reduce((sum, gallery) => sum + Number(gallery.selectionCount ?? 0), 0),
+      limit: galleries.reduce((sum, gallery) => sum + Number(gallery.selectionLimit ?? 0), 0),
+      completed: galleries.filter((gallery) => gallery.selectionsLocked || gallery.selectionCompletedAt).length,
+    };
+  }, [galleries]);
+
+  const clientName = client?.name ?? "";
+  const createdLabel = formatCreated(client?.createdAt ?? 0);
+  const galleryStatus = client?.galleryStatus ?? "ongoing_selection";
+
   return (
-    <>
-      <nav className="panel-breadcrumbs" aria-label="Breadcrumb">
+    <div className="client-detail">
+      <nav className="panel-breadcrumbs client-detail-crumbs" aria-label="Breadcrumb">
         <Link href="/admin">Admin</Link>
-        <span>/</span>
+        <span aria-hidden="true">/</span>
         <Link href="/admin/manage-clients">Manage Clients</Link>
-        <span>/</span>
+        <span aria-hidden="true">/</span>
         <span aria-current="page">{clientName || "Client"}</span>
       </nav>
-      <header className="panel-head">
+
+      <header className="client-detail-header">
         <div>
           <h1>{clientName || "Client"}</h1>
-          <label className="gallery-filter">
-            Status
+          {client ? (
+            <ul className="client-detail-meta">
+              {client.email ? <li>{client.email}</li> : null}
+              {client.phone ? <li>{client.phone}</li> : null}
+              {createdLabel ? <li>Client since {createdLabel}</li> : null}
+            </ul>
+          ) : null}
+        </div>
+        <div className="client-detail-tools">
+          <label className={`client-detail-status client-detail-status--${galleryStatus === "album_issued" ? "issued" : "ongoing"}`}>
+            Client status
             <select
               value={galleryStatus}
-              onChange={async (e) => {
-                const next = e.target.value as "ongoing_selection" | "album_issued";
+              disabled={!client}
+              onChange={async (event) => {
+                const next = event.target.value as GalleryStatus;
                 try {
                   await call(`/api/admin/manage-clients/${params.clientId}/status`, {
                     method: "PATCH",
                     body: JSON.stringify({ galleryStatus: next }),
                   });
-                  setGalleryStatus(next);
+                  setClient((current) => (current ? { ...current, galleryStatus: next } : current));
                   setMessage("Status updated.");
+                  setError("");
                 } catch (reason) {
                   setError(reason instanceof Error ? reason.message : "Could not update status.");
                 }
@@ -88,63 +173,124 @@ export default function ManageClientDetailPage() {
               <option value="album_issued">Album issued</option>
             </select>
           </label>
+          <button className="client-detail-delete" type="button" disabled={!clientName} onClick={() => setDeleteOpen(true)}>
+            Delete client
+          </button>
         </div>
-        <button type="button" className="panel-button-quiet panel-button--danger" onClick={() => setDeleteOpen(true)}>
-          Delete client
-        </button>
       </header>
-      {message && <p className="panel-success">{message}</p>}
-      {error && <p className="panel-error">{error}</p>}
-      {galleries.length === 0 && <p className="panel-status">No galleries for this client yet.</p>}
-      {galleries.map((gallery) => (
-        <section className="panel-section manage-client-gallery-block" key={gallery.eventId}>
-          <h2 className="manage-client-gallery-title">{gallery.name}</h2>
-          <div className="manage-client-gallery-tags">
-            {gallery.unseenSelectionCompletion && (
-              <span className="nav-badge" aria-label="Selection completed — not yet seen" />
+
+      {message ? <p className="client-detail-note">{message}</p> : null}
+      {error ? <p className="client-detail-alert" role="alert">{error}</p> : null}
+
+      {loading ? (
+        <div className="client-detail-skeleton" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : (
+        <>
+          <section className="client-detail-overview" aria-label="Client overview">
+            <p className="client-detail-kicker">Overview</p>
+            <div className="client-detail-summary">
+              <article>
+                <span>Galleries</span>
+                <strong>{overview.galleries}</strong>
+              </article>
+              <article>
+                <span>Selected photos</span>
+                <strong>{overview.selected}</strong>
+              </article>
+              <article>
+                <span>Selection limit</span>
+                <strong>{overview.limit}</strong>
+              </article>
+              <article>
+                <span>Completed selections</span>
+                <strong>{overview.completed}</strong>
+              </article>
+            </div>
+          </section>
+
+          <section className="client-detail-galleries" aria-labelledby="client-galleries-title">
+            <h2 id="client-galleries-title">Client galleries</h2>
+            {galleries.length === 0 ? (
+              <div className="client-detail-empty">
+                <h3>No galleries yet</h3>
+                <p>Galleries created for this client will appear here.</p>
+              </div>
+            ) : (
+              <div className="client-detail-grid">
+                {galleries.map((gallery) => {
+                  const status = selectionStatus(gallery);
+                  const downloads = downloadLabel(gallery.downloadPermissionStatus);
+                  const eventDate = formatDay(gallery.date);
+                  return (
+                    <article className="client-detail-card" key={gallery.eventId}>
+                      <h3>{gallery.name}</h3>
+                      {eventDate ? <p className="client-detail-date">{eventDate}</p> : null}
+                      <p className="client-detail-count">
+                        <strong>{gallery.selectionCount ?? 0}</strong>
+                        <span>/ {gallery.selectionLimit ?? 0} selected</span>
+                      </p>
+                      <p className="client-detail-favourites">
+                        Favourites {gallery.favouriteCount ?? 0} / {gallery.favouriteLimit ?? 0}
+                      </p>
+                      <div className="client-detail-badges">
+                        <span className={`client-detail-badge client-detail-badge--${status.tone}`}>{status.label}</span>
+                        {downloads ? (
+                          <span className={`client-detail-badge client-detail-badge--download client-detail-badge--${gallery.downloadPermissionStatus}`}>
+                            {downloads}
+                          </span>
+                        ) : null}
+                      </div>
+                      {gallery.unseenSelectionCompletion && gallery.selectionCompletedAt ? (
+                        <p className="client-detail-flag">
+                          Selection completed {new Date(gallery.selectionCompletedAt).toLocaleString()} — not yet seen
+                        </p>
+                      ) : null}
+                      {gallery.downloadPermissionStatus === "pending" && gallery.downloadRequestAt ? (
+                        <p className="client-detail-flag">Download requested {new Date(gallery.downloadRequestAt).toLocaleString()}</p>
+                      ) : null}
+                      <div className="client-detail-actions">
+                        <Link className="client-detail-primary" href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}`}>
+                          Manage gallery
+                        </Link>
+                        <Link
+                          className="client-detail-secondary"
+                          href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}?tab=settings`}
+                        >
+                          Edit limits
+                        </Link>
+                      </div>
+                      {gallery.folders.filter((folder) => folder.id !== "main" && folder.name.trim().toLowerCase() !== "main").length > 0 ? (
+                        <div className="client-detail-folders">
+                          <p>Folders</p>
+                          <ul>
+                            {gallery.folders
+                              .filter((folder) => folder.id !== "main" && folder.name.trim().toLowerCase() !== "main")
+                              .map((folder) => (
+                              <li key={folder.id}>
+                                <Link href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}/folders/${folder.id}`}>
+                                  <span>{folder.name}</span>
+                                  <small>
+                                    {formatDay(folder.date) || "No date"} · {folder.selectedCount} selected
+                                  </small>
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </article>
+                  );
+                })}
+              </div>
             )}
-            {gallery.downloadPermissionStatus === "pending" && (
-              <span className="tag tag--pending">Download request pending</span>
-            )}
-          </div>
-          {gallery.unseenSelectionCompletion && gallery.selectionCompletedAt ? (
-            <p className="panel-kicker panel-kicker--alert">
-              Selection completed {new Date(gallery.selectionCompletedAt).toLocaleString()} — not yet seen
-            </p>
-          ) : null}
-          {gallery.downloadPermissionStatus === "pending" && gallery.downloadRequestAt ? (
-            <p className="panel-kicker">Download requested {new Date(gallery.downloadRequestAt).toLocaleString()}</p>
-          ) : null}
-          <p className="panel-kicker">
-            Favourites {gallery.favouriteCount ?? 0}/{gallery.favouriteLimit ?? 50} · Album{" "}
-            {gallery.selectionCount ?? 0}/{gallery.selectionLimit ?? 50}
-          </p>
-          <div className="panel-actions manage-client-gallery-actions">
-            <Link className="panel-button" href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}`}>
-              Manage gallery
-            </Link>
-            <Link
-              className="panel-button-quiet"
-              href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}?tab=settings`}
-            >
-              Edit limits
-            </Link>
-          </div>
-          <div className="folder-card-grid">
-            {gallery.folders.map((folder) => (
-              <Link
-                className="folder-card"
-                href={`/admin/manage-clients/${params.clientId}/events/${gallery.eventId}/folders/${folder.id}`}
-                key={folder.id}
-              >
-                <h3>{folder.name}</h3>
-                <p className="panel-kicker">{folder.date || "—"}</p>
-                <p>{folder.selectedCount} selected</p>
-              </Link>
-            ))}
-          </div>
-        </section>
-      ))}
+          </section>
+        </>
+      )}
+
       {deleteOpen && (
         <DeleteClientDialog
           clientName={clientName}
@@ -162,6 +308,6 @@ export default function ManageClientDetailPage() {
           }}
         />
       )}
-    </>
+    </div>
   );
 }

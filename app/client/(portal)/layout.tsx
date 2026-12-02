@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { ClientShell } from "./shell";
 import "../../panel.css";
+import "./portal.css";
+import "./client-albums.css";
 
 export const instant = false;
 

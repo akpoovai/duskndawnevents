@@ -18,9 +18,6 @@ export function ManageGalleryOverview({
   return (
     <section className="manage-gallery-overview" aria-label="Gallery status">
       <div className="status-pill-row">
-        <span className={`status-pill status-pill--${selectionsLocked ? "locked" : "open"}`}>
-          Client access: {selectionsLocked ? "Locked" : "Open"}
-        </span>
         {downloadPermissionStatus !== "none" && (
           <span className={`status-pill status-pill--download tag--${downloadPermissionStatus}`}>
             Downloads: {downloadLabel}
@@ -46,6 +43,6 @@ export function ManageGalleryOverview({
 export const MANAGE_GALLERY_TABS = [
   { id: "photos" as const, label: "Photos" },
   { id: "favourites" as const, label: "Favourites" },
-  { id: "selections" as const, label: "Album picks" },
+  { id: "selections" as const, label: "Album Picks" },
   { id: "settings" as const, label: "Limits" },
 ];

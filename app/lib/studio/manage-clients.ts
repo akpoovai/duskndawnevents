@@ -100,7 +100,7 @@ export async function getManageClient(request: Request, clientId: string) {
   const galleries = await Promise.all(
     events.map(async (event) => {
       const [folders, selections] = await Promise.all([
-        foldersForClientPortal(await listSubGalleries(event.id, { ensureDefault: true })),
+        foldersForClientPortal(await listSubGalleries(event.id, { ensureDefault: false })),
         selectedIds(event.id),
       ]);
       const { selectedCount } = await folderStats(event.id, selections);
@@ -114,6 +114,7 @@ export async function getManageClient(request: Request, clientId: string) {
         favouriteCount: event.favouriteCount,
         downloadPermissionStatus: event.downloadPermissionStatus,
         downloadRequestAt: event.downloadRequestAt,
+        selectionEnabled: event.selectionEnabled,
         selectionsLocked: event.selectionsLocked,
         selectionCompletedAt: event.selectionCompletedAt,
         selectionCompletionAckAt: event.selectionCompletionAckAt,
@@ -132,6 +133,8 @@ export async function getManageClient(request: Request, clientId: string) {
       id: clientId,
       name: String(data.name ?? ""),
       email: String(data.email ?? ""),
+      phone: String(data.phone ?? ""),
+      createdAt: typeof data.createdAt === "number" ? data.createdAt : 0,
       galleryStatus,
       weddingDate: await weddingDateForClient(clientId),
     },

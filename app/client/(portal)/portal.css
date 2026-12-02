@@ -1,0 +1,118 @@
+.panel.client-portal {
+  min-height: 100vh;
+  background: #f5f2ec;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+}
+
+.client-portal .panel-main {
+  background: transparent;
+  color: #202321;
+}
+
+.client-portal .client-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 84px;
+  padding: 16px clamp(24px, 4vw, 56px);
+  border-bottom: 1px solid #e5ded4;
+  background: #f5f2ec;
+}
+
+.client-portal .panel-brand {
+  display: grid;
+  gap: 6px;
+  color: #202321;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: 1.7rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 0.95;
+  text-decoration: none;
+}
+
+.client-portal .panel-brand span {
+  margin: 0;
+  color: #77736c;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.client-top-tools {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.client-portal .client-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.client-portal .client-nav a {
+  padding: 10px 14px;
+  color: #77736c;
+  font-size: 0.92rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-decoration: none;
+  text-transform: none;
+}
+
+.client-portal .client-nav a:hover {
+  color: #202321;
+}
+
+.client-portal .client-nav a[aria-current="page"] {
+  color: #202321;
+  box-shadow: inset 0 -1px 0 #b69a78;
+}
+
+.client-portal .client-logout {
+  height: 40px;
+  border: 1px solid #e5ded4;
+  border-radius: 2px;
+  padding: 0 16px;
+  background: #fff;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+
+.client-portal .client-logout:hover {
+  border-color: #202321;
+  background: #fff;
+  color: #202321;
+}
+
+@media (max-width: 760px) {
+  .client-portal .client-top {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    padding-top: 18px;
+    padding-bottom: 14px;
+  }
+
+  .client-top-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .client-portal .client-nav {
+    grid-column: 1 / -1;
+  }
+}

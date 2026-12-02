@@ -37,7 +37,7 @@ export default function NewAlbumPage() {
   const clientEvents = events.filter((event) => event.clientId === clientId);
 
   return (
-    <>
+    <div className="studio-legacy">
       <header className="panel-head">
         <div>
           <p className="panel-kicker">Albums</p>
@@ -107,6 +107,6 @@ export default function NewAlbumPage() {
           Create album
         </button>
       </form>
-    </>
+    </div>
   );
 }

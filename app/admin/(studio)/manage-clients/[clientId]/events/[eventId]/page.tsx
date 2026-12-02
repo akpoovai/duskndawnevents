@@ -18,9 +18,11 @@ import {
 } from "../../../../../../components/panel/client-selection-views";
 import { MediaGrid, type MediaRecord } from "../../../../../../components/panel/media-grid";
 import { usePortalContext } from "../../../../../../components/panel/portal";
+import "./client-gallery.css";
 
 type Workspace = {
   event: { id: string; name: string };
+  clientName: string;
   folders: { id: string; name: string; date: string }[];
   stats: {
     photoCount: number;
@@ -81,8 +83,11 @@ export default function ManageClientGalleryPage() {
     setWorkspace(ws);
     setFavLimit(ws.stats.favouriteLimit);
     setSelLimit(ws.stats.selectionLimit);
-    const folderIds = new Set(ws.folders.map((folder) => folder.id));
-    setSubGalleryId((current) => (folderIds.has(current) ? current : ws.folders[0]?.id ?? "main"));
+    const visibleFolders = ws.folders.filter((folder) => folder.id !== "main" && folder.name.trim().toLowerCase() !== "main");
+    setSubGalleryId((current) => {
+      if (visibleFolders.some((folder) => folder.id === current)) return current;
+      return visibleFolders[0]?.id ?? ws.folders[0]?.id ?? "main";
+    });
     const eventData = await call(`/api/admin/events/${params.eventId}`);
     const allMedia = (eventData.media as MediaRecord[]) ?? [];
     const counts: Record<string, number> = {};
@@ -146,21 +151,31 @@ export default function ManageClientGalleryPage() {
   const { stats } = workspace;
   const unseenCompletion = stats.selectionsLocked && !stats.selectionCompletionAckAt;
 
+  const clientName = workspace.clientName?.trim() || workspace.event.name || "Client";
+  const activeFolder = folders.find((folder) => folder.id === subGalleryId);
+  const folderTitle =
+    !activeFolder || activeFolder.id === "main" || activeFolder.name.trim().toLowerCase() === "main"
+      ? "Photos"
+      : activeFolder.name;
+
   return (
-    <>
-      <nav className="panel-breadcrumbs" aria-label="Breadcrumb">
+    <div className="client-gallery">
+      <nav className="panel-breadcrumbs client-gallery-crumbs" aria-label="Breadcrumb">
         <Link href="/admin/manage-clients">Manage Clients</Link>
         <span>/</span>
-        <Link href={`/admin/manage-clients/${params.clientId}`}>Client</Link>
+        <Link href={`/admin/manage-clients/${params.clientId}`}>{clientName}</Link>
         <span>/</span>
         <span aria-current="page">{workspace.event.name}</span>
       </nav>
 
-      <header className="panel-head panel-head--stack">
+      <header className="client-gallery-header">
         <div>
-          <h1>{workspace.event.name}</h1>
-          <p className="panel-kicker">{stats.photoCount} photos in gallery</p>
+          <h1>{clientName}</h1>
+          {workspace.event.name && workspace.event.name !== clientName ? <p>{workspace.event.name}</p> : null}
         </div>
+        <span className={stats.selectionsLocked ? "client-gallery-access is-locked" : "client-gallery-access is-open"}>
+          {stats.selectionsLocked ? "Locked" : "Open"}
+        </span>
       </header>
 
       <ManageGalleryOverview
@@ -208,9 +223,9 @@ export default function ManageClientGalleryPage() {
         }}
       />
 
-      {(tab === "photos" || tab === "settings") && <ClientSelectionSummary stats={stats} />}
+      <ClientSelectionSummary stats={stats} />
 
-      <nav className="client-hub-tabs manage-gallery-tabs" aria-label="Gallery sections">
+      <nav className="client-gallery-tabs" aria-label="Gallery sections">
         {MANAGE_GALLERY_TABS.map(({ id, label }) => (
           <button key={id} type="button" className={tab === id ? "is-active" : ""} onClick={() => setTab(id)}>
             {label}
@@ -226,7 +241,7 @@ export default function ManageClientGalleryPage() {
       </div>
 
       {tab === "photos" && (
-        <>
+        <div className="client-gallery-pane">
           <GalleryFolderManagement
             eventId={params.eventId}
             folders={folders}
@@ -253,10 +268,21 @@ export default function ManageClientGalleryPage() {
               load().catch(() => undefined);
             }}
           />
+          <section className="client-gallery-card client-gallery-photos" aria-label="Folder photos">
+            <header className="client-gallery-card-head">
+              <div>
+                <h2>{folderTitle}</h2>
+                <p>
+                  {media.length} photo{media.length === 1 ? "" : "s"} in this folder
+                </p>
+              </div>
+            </header>
+            {media.length === 0 ? (
+              <p className="client-gallery-empty">No photos in this folder yet. Upload photographs to add them here.</p>
+            ) : (
           <MediaGrid
             items={media}
             call={call}
-            compactIcons
             downloads
             onReplace={(assetId) => {
               setError("");
@@ -282,12 +308,22 @@ export default function ManageClientGalleryPage() {
               await load();
             }}
           />
-        </>
+            )}
+          </section>
+        </div>
       )}
 
-      {tab === "favourites" && <ClientFavouritesView stats={stats} items={workspace.favouriteMedia} call={call} />}
+      {tab === "favourites" && (
+        <div className="client-gallery-pane">
+          <ClientFavouritesView stats={stats} items={workspace.favouriteMedia} call={call} />
+        </div>
+      )}
 
-      {tab === "selections" && <ClientAlbumSelectionsView stats={stats} items={workspace.selectedMedia} call={call} />}
+      {tab === "selections" && (
+        <div className="client-gallery-pane">
+          <ClientAlbumSelectionsView stats={stats} items={workspace.selectedMedia} call={call} submitted={stats.selectionsLocked} />
+        </div>
+      )}
 
       <ReopenGalleryDialog
         eventName={workspace.event.name}
@@ -307,6 +343,7 @@ export default function ManageClientGalleryPage() {
       />
 
       {tab === "settings" && (
+        <div className="client-gallery-pane">
         <GalleryLimitsForm
           stats={stats}
           favLimit={favLimit}
@@ -332,7 +369,8 @@ export default function ManageClientGalleryPage() {
               .finally(() => setSaving(false));
           }}
         />
+        </div>
       )}
-    </>
+    </div>
   );
 }

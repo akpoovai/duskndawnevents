@@ -1,18 +1,47 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { clearClientSignedOut, clientSignedOut, markClientSignedOut } from "../client-history";
 import { ClientNotificationBell } from "../../components/panel/client-notifications";
 import { PortalProvider, usePortalContext } from "../../components/panel/portal";
 
+function leaveProtectedClientPage() {
+  if (window.location.pathname === "/client/login") return;
+  document.documentElement.style.visibility = "hidden";
+  window.location.replace("/client/login");
+}
+
 function Frame({ children }: { children: React.ReactNode }) {
   const portal = usePortalContext();
-  const router = useRouter();
+  const pathname = usePathname();
+  const [leaving, setLeaving] = useState(false);
 
   useEffect(() => {
-    if (portal.ready && !portal.session) router.replace("/client/login");
-  }, [portal.ready, portal.session, router]);
+    if (clientSignedOut() || (portal.ready && !portal.session)) leaveProtectedClientPage();
+  }, [portal.ready, portal.session]);
+
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && clientSignedOut()) leaveProtectedClientPage();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
+  async function logOut() {
+    if (leaving) return;
+    setLeaving(true);
+    markClientSignedOut();
+    try {
+      await portal.logout();
+      window.location.replace("/client/login");
+    } catch {
+      clearClientSignedOut();
+      setLeaving(false);
+    }
+  }
 
   if (!portal.session) {
     return (
@@ -24,15 +53,26 @@ function Frame({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="panel">
+    <div className="panel client-portal">
       <header className="client-top client-top--with-nav">
-        <Link className="panel-brand" href="/client" style={{ color: "#181818" }}>Dusk & Dawn<span>Client gallery</span></Link>
-        <nav className="client-nav">
-          <Link href="/client">Galleries</Link>
-          <Link href="/client/albums">Albums</Link>
-        </nav>
-        <ClientNotificationBell />
-        <button className="panel-button-quiet" onClick={() => portal.logout().then(() => router.replace("/client/login"))}>Log out</button>
+        <Link className="panel-brand" href="/client">
+          Dusk & Dawn
+          <span>Client gallery</span>
+        </Link>
+        <div className="client-top-tools">
+          <nav className="client-nav" aria-label="Client">
+            <Link href="/client" aria-current={pathname === "/client" || pathname.startsWith("/client/events") ? "page" : undefined}>
+              Galleries
+            </Link>
+            <Link href="/client/albums" aria-current={pathname.startsWith("/client/albums") ? "page" : undefined}>
+              Albums
+            </Link>
+          </nav>
+          <ClientNotificationBell />
+          <button className="client-logout" type="button" onClick={logOut} disabled={leaving}>
+            Log out
+          </button>
+        </div>
       </header>
       <main className="panel-main">{children}</main>
     </div>

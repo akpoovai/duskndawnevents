@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { usePortalContext } from "../../../components/panel/portal";
+import "./archive.css";
 
 type RecordRow = {
   id: string;
@@ -19,12 +20,34 @@ const STATUS_LABEL: Record<string, string> = {
   album_issued: "Album issued",
 };
 
+function formatWeddingDate(value: string) {
+  if (!value) return "—";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function coupleLine(row: RecordRow) {
+  const names = [row.brideName, row.groomName].filter(Boolean);
+  return names.length > 0 ? names.join(" · ") : "—";
+}
+
 export default function ClientRecordsPage() {
   const { call, session } = usePortalContext();
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [formKey, setFormKey] = useState(0);
 
   async function load(search = query) {
     const data = await call(`/api/admin/client-records?q=${encodeURIComponent(search)}`);
@@ -33,67 +56,184 @@ export default function ClientRecordsPage() {
 
   useEffect(() => {
     if (!session) return;
-    load("").catch((reason) => setError(reason.message));
-  }, [session]);
+    let active = true;
+    setLoading(true);
+    setError("");
+    call("/api/admin/client-records?q=")
+      .then((data) => {
+        if (active) setRecords(data as unknown as RecordRow[]);
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load client records.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, call]);
 
   const filtered = useMemo(
     () => records.filter((row) => (statusFilter === "all" ? true : row.status === statusFilter)),
     [records, statusFilter],
   );
 
+  const archiveIsClear = !query.trim() && records.length === 0;
+
   return (
-    <>
-      <header className="panel-head">
+    <div className="archive-board">
+      <header className="archive-header">
         <div>
-          <p className="panel-kicker">Archive</p>
-          <h1>Deleted client records</h1>
+          <p className="archive-kicker">Client Management</p>
+          <h1>Client Records</h1>
+          <p className="archive-lead">View and manage client records.</p>
         </div>
+        {!loading && !query.trim() ? (
+          <p className="archive-count">
+            {records.length} record{records.length === 1 ? "" : "s"}
+          </p>
+        ) : null}
       </header>
+
       <form
-        className="panel-form panel-form--compact"
+        key={formKey}
+        className="archive-tools"
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
           const value = String(new FormData(event.currentTarget).get("q") ?? "");
           setQuery(value);
-          load(value).catch((reason) => setError(reason.message));
+          setError("");
+          setLoading(true);
+          load(value)
+            .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not search client records."))
+            .finally(() => setLoading(false));
         }}
       >
-        <label className="panel-span">
-          Search
-          <input name="q" placeholder="Name, email, phone, wedding date…" defaultValue={query} />
+        <label className="archive-search">
+          <span className="visually-hidden">Search client records</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="M16 16.5 20 20.5" />
+          </svg>
+          <input name="q" placeholder="Name, email, phone, or wedding date" defaultValue={query} />
         </label>
-        <label>
+        <label className="archive-field">
           Status
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Record status">
             <option value="all">All</option>
             <option value="completed">Completed</option>
             <option value="album_issued">Album issued</option>
           </select>
         </label>
-        <button className="panel-button-quiet" type="submit">
-          Search
-        </button>
+        <div className="archive-actions">
+          <button className="archive-search-button" type="submit">
+            Search
+          </button>
+          <button
+            className="archive-clear"
+            type="button"
+            disabled={loading || clearing || (records.length === 0 && !query.trim())}
+            onClick={() => {
+              setError("");
+              setNotice("");
+              setConfirmClear(true);
+            }}
+          >
+            Clear records
+          </button>
+        </div>
       </form>
-      {error && <p className="panel-error">{error}</p>}
-      <div className="records-table">
-        {filtered.length === 0 && <p className="panel-status">No records yet. Entries are created when a client is permanently deleted.</p>}
-        {filtered.map((row) => (
-          <article className="records-row" key={row.id}>
-            <div>
-              <h2>{row.clientName}</h2>
-              <p className="panel-kicker">
-                {row.brideName || "—"} · {row.groomName || "—"}
+
+      {notice ? <p className="archive-notice" role="status">{notice}</p> : null}
+      {error ? <p className="archive-error" role="alert">{error}</p> : null}
+
+      {loading ? (
+        <div aria-hidden>
+          <div className="archive-skeleton"><span /><span /></div>
+        </div>
+      ) : null}
+
+      {!loading && !error && filtered.length === 0 && archiveIsClear ? (
+        <div className="archive-empty">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden>
+            <path d="M4 7.5h16v12H4z" />
+            <path d="M4 7.5 6.5 4.5h11L20 7.5" />
+            <path d="M10 12.5h4" />
+          </svg>
+          <h2>No client records yet.</h2>
+          <p>Client records will appear here when available.</p>
+        </div>
+      ) : null}
+
+      {!loading && !error && filtered.length === 0 && !archiveIsClear ? (
+        <div className="archive-empty">
+          <h2>No matching client records.</h2>
+          <p>{query.trim() ? "No client records match this search." : "No client records match this status."}</p>
+        </div>
+      ) : null}
+
+      {!loading && filtered.length > 0 ? (
+        <div className="archive-list">
+          {filtered.map((row) => (
+            <article className="archive-card" key={row.id}>
+              <div>
+                <h2>{row.clientName || "—"}</h2>
+                <p className="archive-meta">{coupleLine(row)}</p>
+              </div>
+              <p className="archive-date">
+                {formatWeddingDate(row.weddingDate)}
+                <small>Wedding date</small>
               </p>
+              <div className="archive-contact">
+                <span>{row.email || "—"}</span>
+                <small>{row.phone || "—"}</small>
+              </div>
+              <span className={row.status === "album_issued" ? "archive-status archive-status--issued" : "archive-status"}>
+                {STATUS_LABEL[row.status] ?? row.status}
+              </span>
+            </article>
+          ))}
+        </div>
+      ) : null}
+
+      {confirmClear ? (
+        <div className="dialog archive-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-records-title">
+          <div className="panel-card">
+            <h2 id="clear-records-title">Clear client records?</h2>
+            <p>This removes every saved client record. Active clients, galleries, and photos stay as they are.</p>
+            <div className="archive-dialog-actions">
+              <button
+                className="archive-clear"
+                type="button"
+                disabled={clearing}
+                onClick={() => {
+                  setClearing(true);
+                  setError("");
+                  call("/api/admin/client-records", { method: "DELETE" })
+                    .then(async () => {
+                      setQuery("");
+                      setFormKey((value) => value + 1);
+                      setConfirmClear(false);
+                      setNotice("Client records cleared.");
+                      await load("");
+                    })
+                    .catch((reason) => {
+                      setConfirmClear(false);
+                      setError(reason instanceof Error ? reason.message : "Could not clear client records.");
+                    })
+                    .finally(() => setClearing(false));
+                }}
+              >
+                {clearing ? "Clearing…" : "Clear records"}
+              </button>
+              <button className="archive-search-button" type="button" disabled={clearing} onClick={() => setConfirmClear(false)}>
+                Keep records
+              </button>
             </div>
-            <div>{row.weddingDate || "—"}</div>
-            <div>{row.email}</div>
-            <div>{row.phone || "—"}</div>
-            <div>
-              <span className="tag">{STATUS_LABEL[row.status] ?? row.status}</span>
-            </div>
-          </article>
-        ))}
-      </div>
-    </>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

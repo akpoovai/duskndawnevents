@@ -25,7 +25,7 @@ export default function ManageFolderSelectionsPage() {
   }, [session, call, params]);
 
   return (
-    <>
+    <div className="studio-legacy">
       <nav className="panel-breadcrumbs" aria-label="Breadcrumb">
         <Link href="/admin">Admin</Link>
         <span>/</span>
@@ -44,6 +44,6 @@ export default function ManageFolderSelectionsPage() {
       {error && <p className="panel-error">{error}</p>}
       {media.length === 0 && <p className="panel-status">No photos selected for the album in this folder.</p>}
       <MediaGrid items={media} call={call} compactIcons downloads />
-    </>
+    </div>
   );
 }

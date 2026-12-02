@@ -81,11 +81,11 @@ export default function EventDetailPage() {
     setPickUploadFolder(false);
   }
 
-  if (!event) return <p className={error ? "panel-error" : "panel-status"}>{error || "Loading event…"}</p>;
+  if (!event) return <p className={error ? "panel-error studio-legacy" : "panel-status studio-legacy"}>{error || "Loading event…"}</p>;
 
   if (openFolderId && openFolder) {
     return (
-      <>
+      <div className="studio-legacy">
         <EventBreadcrumbs clientName={event.clientName} eventName={event.name} eventId={event.id} folderName={openFolder.name} />
         <header className="panel-head">
           <div>
@@ -122,12 +122,12 @@ export default function EventDetailPage() {
             await load();
           }}
         />
-      </>
+      </div>
     );
   }
 
   return (
-    <>
+    <div className="studio-legacy">
       <EventBreadcrumbs clientName={event.clientName} eventName={event.name} eventId={event.id} />
       <header className="panel-head">
         <div>
@@ -197,6 +197,6 @@ export default function EventDetailPage() {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

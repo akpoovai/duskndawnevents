@@ -74,6 +74,8 @@ export async function listManageClientsEnhanced(request: Request) {
 export async function getGalleryWorkspace(request: Request, clientId: string, eventId: string) {
   await requireStaff(request);
   const event = await requireClientEvent(clientId, eventId);
+  const clientSnap = await adminDb.collection("clients").doc(clientId).get();
+  const clientName = String(clientSnap.data()?.name ?? "").trim() || event.name || "Client";
   const [folders, selections, favourites] = await Promise.all([
     listSubGalleries(eventId),
     selectedIds(eventId),
@@ -104,6 +106,7 @@ export async function getGalleryWorkspace(request: Request, clientId: string, ev
     .sort((a, b) => a.filename.localeCompare(b.filename));
   return {
     event,
+    clientName,
     folders,
     stats: {
       photoCount: assetsSnap.size,

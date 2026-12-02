@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CLIENT_RELATIONSHIP_LABELS } from "../../../lib/panel-constants";
 import { usePortalContext } from "../../../components/panel/portal";
+import "./clients.css";
 
 type DirectoryRow = {
   id: string;
@@ -21,6 +22,25 @@ type DirectoryRow = {
   lastActivityAt: number;
 };
 
+function formatDate(value: string) {
+  if (!value) return "—";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function statusClass(status: string) {
+  if (status === "lead" || status === "active" || status === "completed" || status === "archived") {
+    return `directory-status directory-status--${status}`;
+  }
+  return "directory-status directory-status--archived";
+}
+
 export default function ClientsPage() {
   const { call, session } = usePortalContext();
   const [rows, setRows] = useState<DirectoryRow[]>([]);
@@ -31,6 +51,7 @@ export default function ClientsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [credentials, setCredentials] = useState<{ email: string; password: string } | null>(null);
   const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     const params = new URLSearchParams({ directory: "1", sort, filter, q: query });
@@ -40,7 +61,11 @@ export default function ClientsPage() {
 
   useEffect(() => {
     if (!session) return;
-    load().catch((reason) => setError(reason.message));
+    setLoading(true);
+    setError("");
+    load()
+      .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not load clients."))
+      .finally(() => setLoading(false));
   }, [session, load]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -70,125 +95,173 @@ export default function ClientsPage() {
   }
 
   return (
-    <>
-      <header className="panel-head panel-head--split">
+    <div className="directory-board">
+      <header className="directory-header">
         <div>
-          <p className="panel-kicker">Client management</p>
+          <p className="directory-kicker">Client management</p>
           <h1>Clients</h1>
+          <p className="directory-lead">Manage your client database and relationships.</p>
         </div>
-        <div className="panel-actions">
-          <Link className="panel-button-quiet" href="/admin/client-records">
-            Deleted records
+        <div className="directory-actions">
+          <Link className="directory-secondary" href="/admin/client-records">
+            Client Records
           </Link>
-          <button className="panel-button" type="button" onClick={() => setShowCreate((value) => !value)}>
-            {showCreate ? "Hide create form" : "Create client"}
+          <button className="directory-primary" type="button" onClick={() => setShowCreate((value) => !value)}>
+            {showCreate ? "Hide create form" : "Create Client"}
           </button>
         </div>
       </header>
 
       <form
-        className="panel-form panel-form--compact"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setQuery(String(new FormData(e.currentTarget).get("q") ?? ""));
+        className="directory-tools"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setQuery(String(new FormData(event.currentTarget).get("q") ?? ""));
         }}
       >
-        <label className="panel-span">
-          Search
-          <input name="q" placeholder="Name, phone, or email…" defaultValue={query} />
+        <label className="directory-search">
+          <span className="visually-hidden">Search</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
+            <circle cx="11" cy="11" r="6.5" />
+            <path d="M16 16.5 20 20.5" />
+          </svg>
+          <input name="q" placeholder="Search by name, phone or email." defaultValue={query} />
         </label>
-        <label>
-          Filter
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="all">All</option>
-            <option value="lead">Lead</option>
-            <option value="active">Active</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-            <option value="upcoming">Upcoming events</option>
-            <option value="pending_album">Pending album review</option>
-          </select>
-        </label>
-        <label>
-          Sort
-          <select value={sort} onChange={(e) => setSort(e.target.value)}>
-            <option value="recent">Recently created</option>
-            <option value="name">Name</option>
-            <option value="upcoming">Upcoming event</option>
-            <option value="activity">Recent activity</option>
-          </select>
-        </label>
-        <button className="panel-button-quiet" type="submit">
-          Apply
-        </button>
+        <div className="directory-controls">
+          <label className="directory-field">
+            Filter
+            <select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Filter clients">
+              <option value="all">All</option>
+              <option value="lead">Lead</option>
+              <option value="active">Active</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+              <option value="upcoming">Upcoming events</option>
+              <option value="pending_album">Pending album review</option>
+            </select>
+          </label>
+          <label className="directory-field">
+            Sort
+            <select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort clients">
+              <option value="recent">Recently created</option>
+              <option value="name">Name</option>
+              <option value="upcoming">Upcoming event</option>
+              <option value="activity">Recent activity</option>
+            </select>
+          </label>
+          <button className="directory-apply" type="submit">
+            Apply
+          </button>
+        </div>
       </form>
 
       {showCreate && (
-        <form className="panel-form panel-section" onSubmit={create}>
-          <label>Name<input name="name" required /></label>
-          <label>Email<input name="email" type="email" required /></label>
-          <label>Phone<input name="phone" required /></label>
-          <label>Address<input name="address" /></label>
-          <label>Bride<input name="brideName" /></label>
-          <label>Groom<input name="groomName" /></label>
-          <button className="panel-button">Create client &amp; login</button>
+        <form className="directory-create" onSubmit={create}>
+          <div className="directory-create-grid">
+            <label className="directory-field">
+              Name
+              <input name="name" required />
+            </label>
+            <label className="directory-field">
+              Email
+              <input name="email" type="email" required />
+            </label>
+            <label className="directory-field">
+              Phone
+              <input name="phone" required />
+            </label>
+            <label className="directory-field">
+              Address
+              <input name="address" />
+            </label>
+            <label className="directory-field">
+              Bride
+              <input name="brideName" />
+            </label>
+            <label className="directory-field">
+              Groom
+              <input name="groomName" />
+            </label>
+          </div>
+          <button className="directory-primary" type="submit">
+            Create client &amp; login
+          </button>
         </form>
       )}
 
       {credentials && (
-        <p className="panel-section">
+        <p className="directory-note">
           Login: {credentials.email} · Password: {credentials.password}
         </p>
       )}
-      {message && <p className="panel-success">{message}</p>}
-      {error && <p className="panel-error">{error}</p>}
+      {message && <p className="directory-note">{message}</p>}
+      {error && <p className="directory-error" role="alert">{error}</p>}
 
-      <div className="panel-table-wrap">
-        <table className="panel-table">
-          <thead>
-            <tr>
-              <th>Client</th>
-              <th>Contact</th>
-              <th>Status</th>
-              <th>Events</th>
-              <th>Galleries</th>
-              <th>Albums</th>
-              <th>Latest event</th>
-              <th>Created</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
+      {loading ? (
+        <div className="directory-skeleton" aria-hidden>
+          <span />
+          <span />
+          <span />
+          <span />
+        </div>
+      ) : null}
+
+      {!loading && !error && rows.length === 0 ? <p className="directory-empty">No clients match this view.</p> : null}
+
+      {!loading && rows.length > 0 ? (
+        <div className="directory-table-wrap">
+          <table className="directory-table">
+            <thead>
               <tr>
-                <td colSpan={8} className="panel-status">
-                  No clients match this view.
-                </td>
+                <th>Client</th>
+                <th>Contact</th>
+                <th>Status</th>
+                <th>Events</th>
+                <th>Galleries</th>
+                <th>Albums</th>
+                <th>Latest Event</th>
+                <th>Created</th>
               </tr>
-            )}
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td>
-                  <Link href={`/admin/clients/${row.id}`}>{row.name}</Link>
-                  {row.pendingAlbumApprovals > 0 && (
-                    <span className="tag"> {row.pendingAlbumApprovals} album review</span>
-                  )}
-                </td>
-                <td>
-                  {row.phone}
-                  <br />
-                  <span className="panel-kicker">{row.email}</span>
-                </td>
-                <td>{CLIENT_RELATIONSHIP_LABELS[row.relationshipStatus] ?? row.relationshipStatus}</td>
-                <td>{row.eventCount}</td>
-                <td>{row.galleryCount}</td>
-                <td>{row.albumCount}</td>
-                <td>{row.latestEventDate || "—"}</td>
-                <td>{new Date(row.createdAt).toLocaleDateString()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.id}>
+                  <td>
+                    <div className="directory-client">
+                      <Link className="directory-name" href={`/admin/clients/${row.id}`}>
+                        {row.name}
+                      </Link>
+                      {row.pendingAlbumApprovals > 0 ? (
+                        <span className="directory-review">{row.pendingAlbumApprovals} album review</span>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="directory-contact">
+                      <span>{row.phone || "—"}</span>
+                      <small>{row.email}</small>
+                    </div>
+                  </td>
+                  <td>
+                    <span className={statusClass(row.relationshipStatus)}>
+                      {CLIENT_RELATIONSHIP_LABELS[row.relationshipStatus] ?? row.relationshipStatus}
+                    </span>
+                  </td>
+                  <td className="directory-num">{row.eventCount}</td>
+                  <td className="directory-num">{row.galleryCount}</td>
+                  <td className="directory-num">{row.albumCount}</td>
+                  <td>{formatDate(row.latestEventDate)}</td>
+                  <td>
+                    {row.createdAt
+                      ? new Date(row.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+                      : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
   );
 }

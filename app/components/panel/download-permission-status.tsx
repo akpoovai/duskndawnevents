@@ -15,6 +15,7 @@ type ClientDownloadPermissionProps = {
   status: Status;
   downloadsEnabled: boolean;
   busy?: boolean;
+  usage?: string;
   onRequest: () => void;
 };
 
@@ -22,33 +23,34 @@ export function ClientDownloadPermissionBar({
   status,
   downloadsEnabled,
   busy,
+  usage,
   onRequest,
 }: ClientDownloadPermissionProps) {
   const permitted = status === "approved" && downloadsEnabled;
+  const label = downloadStatusLabel(status);
 
   return (
-    <section className="panel-section download-permission-bar" aria-label="Download permission">
-      <p className="panel-kicker">Downloads</p>
-      {permitted ? (
-        <p className="panel-success">Your download permission is approved. Use the Downloads menu when you are ready.</p>
-      ) : status === "pending" ? (
-        <p className="panel-status">Your download request is pending. The studio will notify you when it is reviewed.</p>
-      ) : status === "rejected" ? (
-        <>
+    <section className="download-permission-bar" aria-label="Download permission">
+      <div className="client-download-copy">
+        <p className="panel-kicker">Downloads</p>
+        <p className="client-download-state">{label}</p>
+        {permitted ? (
+          <p className="panel-success">Your download permission is approved. Use the Downloads menu when you are ready.</p>
+        ) : status === "pending" ? (
+          <p className="panel-status">Your download request is pending. The studio will notify you when it is reviewed.</p>
+        ) : status === "rejected" ? (
           <p className="panel-error">
             Your download request was declined. Contact the studio if you need help, or submit a new request below.
           </p>
-          <button className="panel-button-quiet" type="button" disabled={busy} onClick={onRequest}>
-            Request download permission again
-          </button>
-        </>
-      ) : (
-        <>
-          <p className="panel-status">Downloads require studio approval. Request permission when you are ready to download your photos.</p>
-          <button className="panel-button" type="button" disabled={busy} onClick={onRequest}>
-            Request download permission
-          </button>
-        </>
+        ) : (
+          <p className="panel-status">Downloads require studio approval before your photographs can be downloaded.</p>
+        )}
+        {usage ? <p className="client-download-usage">{usage}</p> : null}
+      </div>
+      {!permitted && status !== "pending" && (
+        <button className={status === "rejected" ? "panel-button-quiet" : "panel-button"} type="button" disabled={busy} onClick={onRequest}>
+          {status === "rejected" ? "Request download permission again" : "Request download permission"}
+        </button>
       )}
     </section>
   );

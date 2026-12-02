@@ -13,69 +13,51 @@ type SelectionStats = {
 };
 
 export function ClientSelectionSummary({ stats }: { stats: SelectionStats }) {
+  const figures = [
+    ["Gallery Photos", stats.photoCount],
+    ["Favourites", stats.favouriteCount],
+    ["Album Selections", stats.selectionCount],
+    ["Remaining Selections", stats.selectionRemaining],
+  ] as const;
   return (
-    <section className="panel-section selection-summary" aria-label="Client selection progress">
-      <div className="panel-metrics album-metrics">
-        <article>
-          <p className="panel-kicker">Gallery photos</p>
-          <p>{stats.photoCount}</p>
+    <section className="client-gallery-stats" aria-label="Client selection progress">
+      {figures.map(([label, value]) => (
+        <article key={label}>
+          <span>{label}</span>
+          <strong>{value}</strong>
         </article>
-        <article>
-          <p className="panel-kicker">Favorites</p>
-          <p>
-            {stats.favouriteCount} / {stats.favouriteLimit}
-          </p>
-          <p className="panel-kicker">{stats.favouriteRemaining} remaining</p>
-        </article>
-        <article>
-          <p className="panel-kicker">Album selections</p>
-          <p>
-            {stats.selectionCount} / {stats.selectionLimit}
-          </p>
-          <p className="panel-kicker">{stats.selectionRemaining} remaining</p>
-        </article>
-      </div>
+      ))}
     </section>
   );
 }
 
 type Call = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 
-type SelectionGridProps = {
-  title: string;
-  countLabel: string;
-  remainingLabel: string;
-  emptyMessage: string;
-  items: MediaRecord[];
-  call: Call;
-  showDualBadges?: boolean;
-};
+function progressWidth(count: number, limit: number) {
+  if (limit <= 0) return 0;
+  return Math.min(100, Math.round((count / limit) * 100));
+}
 
-function ClientSelectionGrid({
-  title,
-  countLabel,
-  remainingLabel,
-  emptyMessage,
-  items,
-  call,
-  showDualBadges,
-}: SelectionGridProps) {
+function SelectionProgress({
+  count,
+  limit,
+  remaining,
+  complete,
+}: {
+  count: number;
+  limit: number;
+  remaining: number;
+  complete: boolean;
+}) {
   return (
-    <section className="panel-section">
-      <header className="panel-head panel-head--compact">
-        <div>
-          <h2>{title}</h2>
-          <p className="panel-kicker">
-            {countLabel} · {remainingLabel}
-          </p>
-        </div>
-      </header>
-      {items.length === 0 ? (
-        <p className="panel-status">{emptyMessage}</p>
-      ) : (
-        <MediaGrid items={items} call={call} compactIcons showSelectionBadges={showDualBadges} downloads />
-      )}
-    </section>
+    <div className="client-gallery-figure">
+      <strong>{count}</strong>
+      <span>of {limit}</span>
+      <span>{remaining} remaining</span>
+      <div className={complete ? "client-gallery-meter is-complete" : "client-gallery-meter"} aria-hidden="true">
+        <span style={{ width: `${progressWidth(count, limit)}%` }} />
+      </div>
+    </div>
   );
 }
 
@@ -88,16 +70,28 @@ export function ClientFavouritesView({
   items: MediaRecord[];
   call: Call;
 }) {
+  const reached = stats.favouriteCount > 0 && stats.favouriteRemaining <= 0;
   return (
-    <ClientSelectionGrid
-      title="Client favorites"
-      countLabel={`${stats.favouriteCount} / ${stats.favouriteLimit} favorites`}
-      remainingLabel={`${stats.favouriteRemaining} remaining`}
-      emptyMessage="The client has not marked any favorites yet."
-      items={items}
-      call={call}
-      showDualBadges
-    />
+    <section className="client-gallery-card" aria-label="Favourites">
+      <header className="client-gallery-card-head">
+        <div>
+          <h2>Favourites</h2>
+          <p>Photographs the client has marked as favourites.</p>
+        </div>
+        <SelectionProgress
+          count={stats.favouriteCount}
+          limit={stats.favouriteLimit}
+          remaining={stats.favouriteRemaining}
+          complete={reached}
+        />
+      </header>
+      {reached ? <p className="client-gallery-note">The favourite limit has been reached.</p> : null}
+      {items.length === 0 ? (
+        <p className="client-gallery-empty">No favourites yet. Photographs appear here after the client marks them.</p>
+      ) : (
+        <MediaGrid items={items} call={call} showSelectionBadges downloads />
+      )}
+    </section>
   );
 }
 
@@ -105,20 +99,43 @@ export function ClientAlbumSelectionsView({
   stats,
   items,
   call,
+  submitted = false,
 }: {
   stats: SelectionStats;
   items: MediaRecord[];
   call: Call;
+  submitted?: boolean;
 }) {
+  const reached = stats.selectionCount > 0 && stats.selectionRemaining <= 0;
+  const note = items.length === 0
+    ? submitted
+      ? "The gallery is locked. No album photos were selected."
+      : ""
+    : submitted
+      ? "The client has submitted this album selection."
+      : reached
+        ? "The album selection limit has been reached."
+        : "";
   return (
-    <ClientSelectionGrid
-      title="Album selections"
-      countLabel={`${stats.selectionCount} / ${stats.selectionLimit} selected`}
-      remainingLabel={`${stats.selectionRemaining} remaining`}
-      emptyMessage="The client has not selected any photos for their album yet."
-      items={items}
-      call={call}
-      showDualBadges
-    />
+    <section className="client-gallery-card" aria-label="Album Picks">
+      <header className="client-gallery-card-head">
+        <div>
+          <h2>Album Picks</h2>
+          <p>Photographs the client has chosen for the album.</p>
+        </div>
+        <SelectionProgress
+          count={stats.selectionCount}
+          limit={stats.selectionLimit}
+          remaining={stats.selectionRemaining}
+          complete={submitted || reached}
+        />
+      </header>
+      {note ? <p className="client-gallery-note">{note}</p> : null}
+      {items.length === 0 ? (
+        <p className="client-gallery-empty">No album picks yet. Photographs appear here after the client selects them.</p>
+      ) : (
+        <MediaGrid items={items} call={call} showSelectionBadges downloads />
+      )}
+    </section>
   );
 }

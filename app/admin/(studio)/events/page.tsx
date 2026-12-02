@@ -73,7 +73,7 @@ export default function EventsPage() {
   }
 
   return (
-    <>
+    <div className="studio-legacy">
       <header className="panel-head">
         <div>
           <p className="panel-kicker">Events</p>
@@ -127,6 +127,6 @@ export default function EventsPage() {
           </article>
         ))}
       </div>
-    </>
+    </div>
   );
 }

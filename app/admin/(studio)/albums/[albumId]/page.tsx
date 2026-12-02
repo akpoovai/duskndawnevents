@@ -79,12 +79,12 @@ export default function AdminAlbumDetailPage() {
     await load();
   }
 
-  if (!album) return <p className="panel-status">Loading album…</p>;
+  if (!album) return <p className="panel-status studio-legacy">Loading album…</p>;
 
   const productionSteps = ["sent_for_printing", "printing", "ready", "delivered"] as const;
 
   return (
-    <>
+    <div className="studio-legacy">
       <header className="panel-head panel-head--split">
         <div>
           <p className="panel-kicker">
@@ -184,6 +184,6 @@ export default function AdminAlbumDetailPage() {
             ))}
         </div>
       </section>
-    </>
+    </div>
   );
 }

@@ -36,16 +36,29 @@ export function GalleryFolderManagement({
   const [folderName, setFolderName] = useState("");
   const [folderDate, setFolderDate] = useState("");
   const [busy, setBusy] = useState(false);
-  const [menuFolderId, setMenuFolderId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<GalleryFolder | null>(null);
   const [renameName, setRenameName] = useState("");
   const [renameDate, setRenameDate] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<GalleryFolder | null>(null);
 
   const sortedFolders = useMemo(
-    () => [...folders].sort((a, b) => a.name.localeCompare(b.name)),
+    () =>
+      [...folders]
+        .filter((folder) => folder.id !== "main" && folder.name.trim().toLowerCase() !== "main")
+        .sort((a, b) => a.name.localeCompare(b.name)),
     [folders],
   );
+
+  function formatFolderDate(value: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const [year, month, day] = value.split("-").map(Number);
+    return new Intl.DateTimeFormat("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(Date.UTC(year, month - 1, day)));
+  }
 
   async function createFolder() {
     if (!folderName.trim()) {
@@ -99,7 +112,9 @@ export function GalleryFolderManagement({
       await call(`/api/admin/events/${eventId}/sub-galleries/${deleteTarget.id}`, { method: "DELETE" });
       setDeleteTarget(null);
       if (selectedFolderId === deleteTarget.id) {
-        const fallback = folders.find((f) => f.id !== deleteTarget.id)?.id ?? "main";
+        const fallback =
+          folders.find((folder) => folder.id !== deleteTarget.id && folder.id !== "main" && folder.name.trim().toLowerCase() !== "main")?.id ??
+          "main";
         onSelectFolder(fallback);
       }
       onMessage("Folder deleted.");
@@ -112,11 +127,10 @@ export function GalleryFolderManagement({
   }
 
   return (
-    <section className="panel-section gallery-folders" aria-label="Gallery folders">
-      <p className="panel-kicker">Folders</p>
-      <div className="panel-form panel-form--inline">
+    <section className="gallery-folders" aria-label="Gallery folders">
+      <div className="client-gallery-folder-form">
         <label>
-          New folder name
+          New Folder Name
           <input
             value={folderName}
             onChange={(e) => setFolderName(e.target.value)}
@@ -125,46 +139,34 @@ export function GalleryFolderManagement({
           />
         </label>
         <label>
-          Event date
+          Event Date
           <input type="date" value={folderDate} onChange={(e) => setFolderDate(e.target.value)} disabled={busy} />
         </label>
-        <button type="button" className="panel-button" disabled={busy} onClick={() => void createFolder()}>
-          Add folder
+        <button type="button" className="client-gallery-add" disabled={busy} onClick={() => void createFolder()}>
+          Add Folder
         </button>
       </div>
 
-      <nav className="folder-nav folder-nav--tabs" aria-label="Select folder">
-        {sortedFolders.map((folder) => {
-          const count = folderCounts[folder.id] ?? 0;
-          const active = selectedFolderId === folder.id;
-          return (
-            <div key={folder.id} className={`folder-tab-wrap${active ? " is-active" : ""}`}>
-              <button
-                type="button"
-                className="folder-tab"
-                aria-pressed={active}
-                onClick={() => onSelectFolder(folder.id)}
-              >
-                <span>{folder.name}</span>
-                {folder.date ? <small>{folder.date}</small> : null}
-                <small>{count} photo{count === 1 ? "" : "s"}</small>
-              </button>
-              <button
-                type="button"
-                className="folder-tab-menu"
-                aria-label={`Manage ${folder.name}`}
-                aria-expanded={menuFolderId === folder.id}
-                onClick={() => setMenuFolderId((current) => (current === folder.id ? null : folder.id))}
-              >
-                ⋯
-              </button>
-              {menuFolderId === folder.id && (
-                <div role="menu" className="folder-tab-dropdown">
+      {sortedFolders.length === 0 ? (
+        <p className="client-gallery-folder-empty">No folders yet.</p>
+      ) : (
+        <div className="client-gallery-folder-grid" role="list">
+          {sortedFolders.map((folder) => {
+            const count = folderCounts[folder.id] ?? 0;
+            const active = selectedFolderId === folder.id;
+            return (
+              <article key={folder.id} className={active ? "is-active" : ""} role="listitem">
+                <button type="button" className="client-gallery-folder-open" aria-pressed={active} onClick={() => onSelectFolder(folder.id)}>
+                  <strong>{folder.name}</strong>
+                  <span>{folder.date ? formatFolderDate(folder.date) : "No date"}</span>
+                  <span>
+                    {count} photo{count === 1 ? "" : "s"}
+                  </span>
+                </button>
+                <div className="client-gallery-folder-actions">
                   <button
                     type="button"
-                    role="menuitem"
                     onClick={() => {
-                      setMenuFolderId(null);
                       setRenameTarget(folder);
                       setRenameName(folder.name);
                       setRenameDate(folder.date);
@@ -172,25 +174,15 @@ export function GalleryFolderManagement({
                   >
                     Rename
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="is-danger"
-                    disabled={folder.id === "main"}
-                    title={folder.id === "main" ? "The main folder cannot be deleted" : undefined}
-                    onClick={() => {
-                      setMenuFolderId(null);
-                      setDeleteTarget(folder);
-                    }}
-                  >
+                  <button type="button" className="is-danger" onClick={() => setDeleteTarget(folder)}>
                     Delete
                   </button>
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </nav>
+              </article>
+            );
+          })}
+        </div>
+      )}
 
       {renameTarget && (
         <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="rename-folder-title">

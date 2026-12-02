@@ -118,7 +118,7 @@ export default function ClientHubPage() {
 
   const phoneDigits = hub?.client.phone.replace(/\D/g, "") ?? "";
 
-  if (!hub) return <p className="panel-status">Loading client…</p>;
+  if (!hub) return <p className="panel-status studio-legacy">Loading client…</p>;
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "overview", label: "Overview" },
@@ -132,7 +132,7 @@ export default function ClientHubPage() {
   ];
 
   return (
-    <>
+    <div className="studio-legacy">
       <header className="panel-head panel-head--split">
         <div>
           <p className="panel-kicker">Client · {hub.client.bookingId}</p>
@@ -386,7 +386,7 @@ export default function ClientHubPage() {
           ))}
         </div>
       )}
-    </>
+    </div>
   );
 }
 

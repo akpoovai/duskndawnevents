@@ -125,10 +125,10 @@ export default function EventSettingsPage() {
     await load();
   }
 
-  if (!event) return <p className={error ? "panel-error" : "panel-status"}>{error || "Loading…"}</p>;
+  if (!event) return <p className={error ? "panel-error studio-legacy" : "panel-status studio-legacy"}>{error || "Loading…"}</p>;
 
   return (
-    <>
+    <div className="studio-legacy">
       <EventBreadcrumbs clientName={event.clientName} eventName={event.name} eventId={event.id} />
       <header className="panel-head">
         <div>
@@ -236,6 +236,6 @@ export default function EventSettingsPage() {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

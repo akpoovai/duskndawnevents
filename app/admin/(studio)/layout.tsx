@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { AdminShell } from "./shell";
 import "../../panel.css";
+import "./studio-legacy.css";
 
 export const instant = false;
 

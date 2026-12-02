@@ -65,29 +65,29 @@ export default function ClientAlbumReviewPage() {
     }
   }
 
-  if (!album) return <p className="panel-status">Opening album…</p>;
+  if (!album) return <div className="client-albums"><p className="client-albums-status">Opening album…</p></div>;
 
   const canFinalApprove = album.reviewStatus === "awaiting_final_approval";
 
   const productionSteps = ["sent_for_printing", "printing", "ready", "delivered"] as const;
 
   return (
-    <>
-      <header className="panel-head panel-head--split">
+    <div className="client-albums">
+      <header className="client-albums-head">
         <div>
-          <p className="panel-kicker">{album.eventName}</p>
+          {album.eventName ? <p className="client-albums-kicker">{album.eventName}</p> : null}
           <h1>{album.title}</h1>
-          <p>{ALBUM_REVIEW_STATUS_LABELS[album.reviewStatus] ?? album.reviewStatus}</p>
+          <p className="client-albums-status">{ALBUM_REVIEW_STATUS_LABELS[album.reviewStatus] ?? album.reviewStatus}</p>
         </div>
-        <Link className="panel-button-quiet" href="/client/albums">
+        <Link className="client-album-back" href="/client/albums">
           All albums
         </Link>
       </header>
 
-      {error && <p className="panel-error">{error}</p>}
+      {error ? <p className="client-albums-alert" role="alert">{error}</p> : null}
 
       {album.reviewStatus === "finally_approved" && (
-        <section className="panel-section album-production-track album-production-track--client">
+        <section className="album-production-track album-production-track--client" aria-label="Production">
           {productionSteps.map((step) => (
             <span key={step} className={album.productionStatus === step ? "is-active" : ""}>
               {ALBUM_PRODUCTION_STATUS_LABELS[step]}
@@ -104,13 +104,13 @@ export default function ClientAlbumReviewPage() {
       />
 
       {canFinalApprove && (
-        <section className="panel-section">
-          <p className="panel-kicker">All pages are approved</p>
-          <button className="panel-button" type="button" disabled={busy} onClick={() => void finalApproval()}>
+        <section className="client-album-final">
+          <p>All pages are approved</p>
+          <button type="button" disabled={busy} onClick={() => void finalApproval()}>
             Final album approval
           </button>
         </section>
       )}
-    </>
+    </div>
   );
 }

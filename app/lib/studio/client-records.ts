@@ -83,6 +83,18 @@ export async function saveClientRecordFromProfile(input: {
   return recordFrom(id, { ...payload, createdAt: now });
 }
 
+export async function clearClientRecords(request: Request) {
+  await requireStaff(request);
+  const snapshot = await adminDb.collection("clientRecords").get();
+  const docs = snapshot.docs;
+  for (let index = 0; index < docs.length; index += 400) {
+    const batch = adminDb.batch();
+    for (const doc of docs.slice(index, index + 400)) batch.delete(doc.ref);
+    await batch.commit();
+  }
+  return { cleared: docs.length };
+}
+
 export async function updateClientRecord(request: Request, recordId: string, body: unknown) {
   await requireStaff(request);
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(recordId)) throw new PlatformError(404, "Record was not found.");

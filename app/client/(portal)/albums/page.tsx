@@ -32,27 +32,40 @@ export default function ClientAlbumsPage() {
   }, [session, call]);
 
   return (
-    <>
-      <p className="panel-kicker">Albums</p>
-      <h1>Your album proofs</h1>
-      {error && <p className="panel-error">{error}</p>}
-      <div className="compact-card-grid">
-        {rows.length === 0 && <p className="panel-status">Albums will appear here when the studio sends them for review.</p>}
-        {rows.map((row) => (
-          <Link className="compact-gallery-card" href={`/client/albums/${row.id}`} key={row.id}>
-            <h2>{row.title}</h2>
-            <p className="panel-kicker">{row.eventName}</p>
-            <p>
-              {row.pageCount} pages · {row.approvalProgress.approved}/{row.approvalProgress.total} approved
-            </p>
-            <p>{ALBUM_REVIEW_STATUS_LABELS[row.reviewStatus] ?? row.reviewStatus}</p>
-            {row.reviewStatus === "finally_approved" && (
-              <p>{ALBUM_PRODUCTION_STATUS_LABELS[row.productionStatus] ?? row.productionStatus}</p>
-            )}
-            <span className="panel-kicker">{new Date(row.updatedAt).toLocaleString()}</span>
-          </Link>
-        ))}
-      </div>
-    </>
+    <div className="client-albums">
+      <header className="client-albums-intro">
+        <p className="client-albums-kicker">Albums</p>
+        <h1>Your album proofs</h1>
+        <p>Review the albums prepared for you.</p>
+      </header>
+      {error ? <p className="client-albums-alert" role="alert">{error}</p> : null}
+      {!error && rows.length === 0 ? (
+        <div className="client-albums-empty">
+          <h2>No albums yet.</h2>
+          <p>Albums will appear here when the studio sends them for review.</p>
+        </div>
+      ) : (
+        <div className="client-albums-grid">
+          {rows.map((row) => (
+            <Link className="client-album-card" href={`/client/albums/${row.id}`} key={row.id}>
+              <div>
+                <h2>{row.title}</h2>
+                {row.eventName ? <p className="client-album-event">{row.eventName}</p> : null}
+                <p className="client-album-count">
+                  {row.pageCount} pages · {row.approvalProgress.approved}/{row.approvalProgress.total} approved
+                </p>
+              </div>
+              <div className="client-album-foot">
+                <span className="client-album-status">{ALBUM_REVIEW_STATUS_LABELS[row.reviewStatus] ?? row.reviewStatus}</span>
+                {row.reviewStatus === "finally_approved" ? (
+                  <span className="client-album-production">{ALBUM_PRODUCTION_STATUS_LABELS[row.productionStatus] ?? row.productionStatus}</span>
+                ) : null}
+                <span className="client-album-updated">{new Date(row.updatedAt).toLocaleString()}</span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

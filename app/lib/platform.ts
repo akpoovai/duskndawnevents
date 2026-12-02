@@ -671,7 +671,7 @@ export async function getEvent(request: Request, eventId: string) {
     eventMedia(eventId),
     selectedIds(eventId),
     favouriteIds(eventId),
-    listSubGalleries(eventId),
+    listSubGalleries(eventId, { ensureDefault: false }),
     listEventPayments(eventId),
     getOrCreateAlbum(eventId),
   ]);

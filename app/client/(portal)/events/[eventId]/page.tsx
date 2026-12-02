@@ -6,6 +6,7 @@ import { GalleryLockedScreen } from "../../../../components/panel/gallery-locked
 import { ClientDownloadPermissionBar } from "../../../../components/panel/download-permission-status";
 import { MediaGrid, type MediaRecord } from "../../../../components/panel/media-grid";
 import { usePortalContext } from "../../../../components/panel/portal";
+import "./gallery.css";
 
 type Gallery = {
   event: {
@@ -28,7 +29,21 @@ type Gallery = {
   downloadLimit: number;
   downloadCount: number;
   downloadsRemaining: number | null;
+  favouriteCount: number;
+  favouriteLimit: number;
 };
+
+function formatDay(value: string) {
+  if (!value) return "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const [year, month, day] = value.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(year, month - 1, day)));
+}
 
 type GalleryFilter = "all" | "favourites" | "selected" | "downloads";
 
@@ -106,11 +121,24 @@ export default function ClientGalleryPage() {
   }, [gallery, filter]);
 
   if (locked) {
-    return <GalleryLockedScreen eventName={lockedMeta.name} completedAt={lockedMeta.completedAt} />;
+    return (
+      <div className="client-event">
+        <GalleryLockedScreen eventName={lockedMeta.name} completedAt={lockedMeta.completedAt} />
+      </div>
+    );
   }
-  if (!gallery) return <p className={error ? "panel-error" : "panel-status"}>{error || "Loading your photographs…"}</p>;
+  if (!gallery) {
+    return (
+      <div className="client-event">
+        <p className={error ? "client-event-alert" : "client-event-loading"}>{error || "Loading your photographs…"}</p>
+      </div>
+    );
+  }
   const { event } = gallery;
   const photos = gallery.media.filter((item) => item.contentType.startsWith("image/"));
+  const eventDate = formatDay(event.date);
+  const eventLocation = event.location?.trim() ?? "";
+  const eventMeta = [eventDate, eventLocation].filter(Boolean).join(" · ");
 
   async function requestDownloadPermission() {
     setError("");
@@ -128,169 +156,215 @@ export default function ClientGalleryPage() {
   }
 
   return (
-    <>
-      <h1>{event.name}</h1>
-      <div className="selection-bar selection-bar--compact">
+    <div className="client-event">
+      <header className="client-event-intro">
+        <h1>{event.name}</h1>
+        {eventMeta ? <p className="client-event-meta">{eventMeta}</p> : null}
+      </header>
+
+      <div className="client-event-controls">
         {event.selectionEnabled && (
-          <>
-            <span>Album {gallery.selectedCount}/{event.selectionLimit}</span>
-            <span>Remaining {gallery.remaining}</span>
-            <span>
-              Favourites {(gallery as Gallery & { favouriteCount?: number }).favouriteCount ?? 0}/
-              {(gallery as Gallery & { favouriteLimit?: number }).favouriteLimit ?? event.selectionLimit}
-            </span>
-          </>
+          <section className="client-event-summary" aria-label="Photo selection">
+            <article>
+              <p>Selected photos</p>
+              <strong>
+                {gallery.selectedCount}
+                <span>/ {event.selectionLimit}</span>
+              </strong>
+            </article>
+            <article>
+              <p>Remaining selections</p>
+              <strong>{gallery.remaining}</strong>
+            </article>
+            <article>
+              <p>Favourite photos</p>
+              <strong>
+                {gallery.favouriteCount}
+                <span>/ {gallery.favouriteLimit}</span>
+              </strong>
+            </article>
+          </section>
         )}
-        {event.downloadsEnabled && gallery.downloadLimit > 0 && (
-          <span>
-            Downloads {gallery.downloadCount}/{gallery.downloadLimit}
-          </span>
-        )}
-        {event.selectionsLocked ? (
-          <span>Submitted</span>
-        ) : (
-          event.selectionEnabled && (
-            <button className="panel-button-quiet" type="button" onClick={() => setConfirm(true)}>
-              Complete selection
-            </button>
-          )
-        )}
-        <label className="gallery-filter">
-          View
-          <select value={filter} onChange={(e) => setFilter(e.target.value as GalleryFilter)} aria-label="Gallery filter">
-            <option value="all">All photos</option>
-            <option value="favourites">Favourites</option>
-            <option value="selected">Selected for album</option>
-            <option value="downloads">Downloads</option>
-          </select>
-        </label>
-        {event.downloadsEnabled && (
-          <div className="gallery-actions-menu">
-            <button type="button" className="panel-button-quiet" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
-              Downloads ▾
-            </button>
-            {menuOpen && (
-              <div className="gallery-actions-dropdown">
+
+        <div className="client-event-toolbar">
+          <div className="client-event-toolbar-actions">
+            {event.selectionsLocked ? (
+              <p className="client-event-submitted">Selection submitted</p>
+            ) : (
+              event.selectionEnabled && (
                 <button
+                  className="client-event-complete"
                   type="button"
-                  className="panel-button-quiet"
-                  onClick={async () => {
-                    const job = await call(`/api/client/events/${params.eventId}/downloads`, {
-                      method: "POST",
-                      body: JSON.stringify({ type: "selected" }),
-                    });
-                    const manifest = (job.manifest as { url: string }[]) ?? [];
-                    for (const file of manifest.slice(0, 25)) window.open(file.url, "_blank");
-                    setMessage(`Prepared ${manifest.length} selected file links.`);
-                    setMenuOpen(false);
-                    await load();
+                  onClick={() => {
+                    setConfirmText("");
+                    setConfirm(true);
                   }}
                 >
-                  Download selected
+                  Complete selection
                 </button>
-                {event.allowGalleryZip && (
-                  <button
-                    type="button"
-                    className="panel-button-quiet"
-                    onClick={async () => {
-                      const job = await call(`/api/client/events/${params.eventId}/downloads`, {
-                        method: "POST",
-                        body: JSON.stringify({ type: "gallery" }),
-                      });
-                      const manifest = (job.manifest as { url: string }[]) ?? [];
-                      setMessage(`Gallery manifest ready (${manifest.length} files).`);
-                      setMenuOpen(false);
-                      await load();
-                    }}
-                  >
-                    Full gallery manifest
-                  </button>
+              )
+            )}
+            {event.downloadsEnabled && (
+              <div className="gallery-actions-menu client-event-menu">
+                <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
+                  Downloads
+                </button>
+                {menuOpen && (
+                  <div className="gallery-actions-dropdown">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const job = await call(`/api/client/events/${params.eventId}/downloads`, {
+                          method: "POST",
+                          body: JSON.stringify({ type: "selected" }),
+                        });
+                        const manifest = (job.manifest as { url: string }[]) ?? [];
+                        for (const file of manifest.slice(0, 25)) window.open(file.url, "_blank");
+                        setMessage(`Prepared ${manifest.length} selected file links.`);
+                        setMenuOpen(false);
+                        await load();
+                      }}
+                    >
+                      Download selected
+                    </button>
+                    {event.allowGalleryZip && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const job = await call(`/api/client/events/${params.eventId}/downloads`, {
+                            method: "POST",
+                            body: JSON.stringify({ type: "gallery" }),
+                          });
+                          const manifest = (job.manifest as { url: string }[]) ?? [];
+                          setMessage(`Gallery manifest ready (${manifest.length} files).`);
+                          setMenuOpen(false);
+                          await load();
+                        }}
+                      >
+                        Full gallery manifest
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
           </div>
-        )}
+          <label className="client-event-filter">
+            View
+            <select value={filter} onChange={(e) => setFilter(e.target.value as GalleryFilter)} aria-label="Gallery filter">
+              <option value="all">All photos</option>
+              <option value="favourites">Favourites</option>
+              <option value="selected">Selected for album</option>
+              <option value="downloads">Downloads</option>
+            </select>
+          </label>
+        </div>
+
+        <ClientDownloadPermissionBar
+          status={downloadStatus}
+          downloadsEnabled={event.downloadsEnabled}
+          busy={downloadBusy}
+          usage={
+            event.downloadsEnabled && gallery.downloadLimit > 0
+              ? `${gallery.downloadCount} / ${gallery.downloadLimit} downloads used`
+              : undefined
+          }
+          onRequest={requestDownloadPermission}
+        />
       </div>
-      <ClientDownloadPermissionBar
-        status={downloadStatus}
-        downloadsEnabled={event.downloadsEnabled}
-        busy={downloadBusy}
-        onRequest={requestDownloadPermission}
-      />
-      <nav className="folder-nav folder-nav--tabs" aria-label="Gallery folders">
-        {gallery.subGalleries.map((sub) => (
-          <button
-            key={sub.id}
-            type="button"
-            className="folder-tab"
-            onClick={() => setSubGalleryId(sub.id)}
-            aria-pressed={subGalleryId === sub.id}
-          >
-            <span>{sub.name}</span>
-            {sub.date ? <small>{sub.date}</small> : null}
-          </button>
-        ))}
-      </nav>
+
+      {message && <p className="client-event-note">{message}</p>}
+      {error && <p className="client-event-alert">{error}</p>}
+
+      {gallery.subGalleries.length > 0 && (
+        <nav className="client-event-sections" aria-label="Gallery folders">
+          {gallery.subGalleries.map((sub) => (
+            <button
+              key={sub.id}
+              type="button"
+              className="folder-tab"
+              onClick={() => setSubGalleryId(sub.id)}
+              aria-pressed={subGalleryId === sub.id}
+            >
+              <span>{sub.name}</span>
+              {sub.date ? <small>{formatDay(sub.date)}</small> : null}
+            </button>
+          ))}
+        </nav>
+      )}
+
       {designUrl && (
-        <section className="panel-section">
+        <section className="client-event-album">
           <p className="panel-kicker">Album proof · {gallery.album.status}</p>
           <a href={designUrl} target="_blank" rel="noreferrer">
             View album design
           </a>
           <textarea value={albumNotes} onChange={(event) => setAlbumNotes(event.target.value)} placeholder="Revision notes (optional)" />
-          <button
-            className="panel-button-quiet"
-            type="button"
-            onClick={() =>
-              call(`/api/client/events/${params.eventId}/album`, {
-                method: "POST",
-                body: JSON.stringify({ action: "approve", notes: albumNotes }),
-              }).then(() => load())
-            }
-          >
-            Approve album
-          </button>
-          <button
-            className="panel-button-quiet"
-            type="button"
-            onClick={() =>
-              call(`/api/client/events/${params.eventId}/album`, {
-                method: "POST",
-                body: JSON.stringify({ action: "revision", notes: albumNotes }),
-              }).then(() => load())
-            }
-          >
-            Request revision
-          </button>
+          <div className="client-event-album-actions">
+            <button
+              className="panel-button-quiet"
+              type="button"
+              onClick={() =>
+                call(`/api/client/events/${params.eventId}/album`, {
+                  method: "POST",
+                  body: JSON.stringify({ action: "approve", notes: albumNotes }),
+                }).then(() => load())
+              }
+            >
+              Approve album
+            </button>
+            <button
+              className="panel-button-quiet"
+              type="button"
+              onClick={() =>
+                call(`/api/client/events/${params.eventId}/album`, {
+                  method: "POST",
+                  body: JSON.stringify({ action: "revision", notes: albumNotes }),
+                }).then(() => load())
+              }
+            >
+              Request revision
+            </button>
+          </div>
         </section>
       )}
-      {message && <p className="panel-success">{message}</p>}
-      {error && <p className="panel-error">{error}</p>}
-      {gallery.media.length === 0 && <p className="panel-status">Your gallery is not ready yet.</p>}
-      <MediaGrid
-        items={filteredMedia}
-        call={call}
-        compactIcons
-        selectable={event.selectionEnabled && !event.selectionsLocked}
-        downloads={event.downloadsEnabled && downloadStatus === "approved"}
-        onFavourite={async (assetId, favourite) => {
-          await call(`/api/client/events/${params.eventId}/favourite`, { method: "POST", body: JSON.stringify({ assetId, favourite }) });
-          await load();
-        }}
-        onSelect={async (assetId, selected) => {
-          if (!photos.some((item) => item.assetId === assetId)) return;
-          try {
-            await call(`/api/client/events/${params.eventId}/selection`, {
-              method: "POST",
-              body: JSON.stringify({ assetId, selected }),
-            });
-            await load();
-            setError("");
-          } catch (reason) {
-            setError(reason instanceof Error ? reason.message : "Could not update the selection.");
-          }
-        }}
-      />
+
+      <div className="client-event-photos">
+        {gallery.media.length === 0 ? (
+          <section className="client-event-empty">
+            <h2>Your Gallery Is Being Prepared</h2>
+            <p>Your photographs will appear here once the studio has completed uploading them.</p>
+          </section>
+        ) : filteredMedia.length === 0 ? (
+          <p className="client-event-filter-empty">No photographs match this view.</p>
+        ) : (
+          <MediaGrid
+            items={filteredMedia}
+            call={call}
+            compactIcons
+            selectable={event.selectionEnabled && !event.selectionsLocked}
+            downloads={event.downloadsEnabled && downloadStatus === "approved"}
+            onFavourite={async (assetId, favourite) => {
+              await call(`/api/client/events/${params.eventId}/favourite`, { method: "POST", body: JSON.stringify({ assetId, favourite }) });
+              await load();
+            }}
+            onSelect={async (assetId, selected) => {
+              if (!photos.some((item) => item.assetId === assetId)) return;
+              try {
+                await call(`/api/client/events/${params.eventId}/selection`, {
+                  method: "POST",
+                  body: JSON.stringify({ assetId, selected }),
+                });
+                await load();
+                setError("");
+              } catch (reason) {
+                setError(reason instanceof Error ? reason.message : "Could not update the selection.");
+              }
+            }}
+          />
+        )}
+      </div>
+
       {confirm && (
         <div className="dialog">
           <div className="panel-card">
@@ -302,33 +376,42 @@ export default function ClientGalleryPage() {
               Type <strong>COMPLETE SELECTION</strong> to confirm
               <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" />
             </label>
-            <button
-              className="panel-button"
-              type="button"
-              disabled={confirmText !== "COMPLETE SELECTION"}
-              onClick={async () => {
-                try {
-                  await call(`/api/client/events/${params.eventId}/selection`, {
-                    method: "POST",
-                    body: JSON.stringify({ action: "complete", confirmText }),
-                  });
+            <div className="client-event-dialog-actions">
+              <button
+                className="panel-button"
+                type="button"
+                disabled={confirmText !== "COMPLETE SELECTION"}
+                onClick={async () => {
+                  try {
+                    await call(`/api/client/events/${params.eventId}/selection`, {
+                      method: "POST",
+                      body: JSON.stringify({ action: "complete", confirmText }),
+                    });
+                    setConfirm(false);
+                    setConfirmText("");
+                    setLocked(true);
+                    setMessage("Your selection has been submitted.");
+                  } catch (reason) {
+                    setError(reason instanceof Error ? reason.message : "Could not submit the selection.");
+                  }
+                }}
+              >
+                Confirm &amp; submit selection
+              </button>
+              <button
+                className="panel-button-quiet"
+                type="button"
+                onClick={() => {
                   setConfirm(false);
                   setConfirmText("");
-                  setLocked(true);
-                  setMessage("Your selection has been submitted.");
-                } catch (reason) {
-                  setError(reason instanceof Error ? reason.message : "Could not submit the selection.");
-                }
-              }}
-            >
-              Confirm &amp; submit selection
-            </button>
-            <button className="panel-button-quiet" type="button" onClick={() => setConfirm(false)}>
-              Keep editing
-            </button>
+                }}
+              >
+                Keep editing
+              </button>
+            </div>
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

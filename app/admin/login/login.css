@@ -1,0 +1,172 @@
+.staff-login {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 40px 24px;
+  background: #f5f2ec;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+}
+
+.staff-login-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(440px, 100%);
+}
+
+.staff-login-mark {
+  margin: 0 0 32px;
+  color: #202321;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: clamp(1.9rem, 4vw, 2.35rem);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.staff-login-card {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+  margin: 0;
+  border: 1px solid rgba(32, 35, 33, 0.12);
+  border-radius: 2px;
+  padding: 36px 32px 32px;
+  background: #fff;
+  box-shadow: 0 10px 30px rgba(32, 35, 33, 0.04);
+}
+
+.staff-login-card h2 {
+  margin: 0;
+  color: #202321;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: 2rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.staff-login-lead {
+  margin: 10px 0 0;
+  color: #5e625e;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.staff-login-field {
+  display: grid;
+  gap: 8px;
+}
+
+.staff-login-field > span {
+  color: #202321;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.staff-login input {
+  width: 100%;
+  box-sizing: border-box;
+  height: 48px;
+  border: 1px solid rgba(32, 35, 33, 0.16);
+  border-radius: 2px;
+  padding: 0 14px;
+  background: #fff;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 1rem;
+}
+
+.staff-login-password {
+  position: relative;
+}
+
+.staff-login-password input {
+  padding-right: 72px;
+}
+
+.staff-login-password button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 48px;
+  border: 0;
+  padding: 0 14px;
+  background: transparent;
+  color: #718477;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.staff-login-password button:hover {
+  color: #202321;
+}
+
+.staff-login input:focus {
+  outline: none;
+  border-color: #202321;
+}
+
+.staff-login-error {
+  margin: 0;
+  color: #8a3d32;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.staff-login-submit {
+  height: 48px;
+  border: 0;
+  border-radius: 2px;
+  background: #202321;
+  color: #fff;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+}
+
+.staff-login-submit:hover {
+  background: #343834;
+}
+
+.staff-login-submit:disabled {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+.staff-login input:focus-visible,
+.staff-login-password button:focus-visible,
+.staff-login-submit:focus-visible {
+  outline: 1px solid #202321;
+  outline-offset: 3px;
+}
+
+.staff-login-note {
+  margin: 20px 0 0;
+  color: #8a8d89;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .staff-login {
+    padding: 32px 20px;
+  }
+
+  .staff-login-card {
+    padding: 28px 20px 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .staff-login-submit {
+    transition: none;
+  }
+}

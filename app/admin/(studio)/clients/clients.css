@@ -1,0 +1,413 @@
+.panel-main:has(.directory-board) {
+  display: grid;
+  align-content: start;
+  min-height: 100vh;
+  padding-top: 32px;
+  background: #f5f2ec;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+}
+
+.panel-main:has(.directory-board) > .panel-topbar {
+  z-index: 5;
+  grid-row: 1;
+  grid-column: 1;
+  justify-self: end;
+  margin: 4px 0 0;
+}
+
+.panel-main:has(.directory-board) > .directory-board {
+  grid-row: 1;
+  grid-column: 1;
+  min-width: 0;
+}
+
+.directory-board {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+}
+
+.directory-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px 32px;
+  padding-right: 72px;
+}
+
+.directory-kicker {
+  margin: 0 0 12px;
+  color: #b69a78;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.panel .directory-header h1 {
+  margin: 0;
+  color: #202321;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: clamp(2.8rem, 5vw, 4.2rem);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 0.92;
+}
+
+.directory-lead {
+  max-width: 34rem;
+  margin: 14px 0 0;
+  color: #5e625e;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.directory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.directory-secondary,
+.directory-primary,
+.directory-apply {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  border-radius: 2px;
+  padding: 0 16px;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-decoration: none;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.directory-secondary {
+  border: 1px solid rgba(32, 35, 33, 0.28);
+  background: transparent;
+  color: #202321;
+}
+
+.directory-secondary:hover {
+  border-color: #202321;
+  background: #fff;
+}
+
+.directory-primary,
+.directory-apply {
+  border: 1px solid #202321;
+  background: #202321;
+  color: #f5f2ec;
+}
+
+.directory-primary:hover,
+.directory-apply:hover {
+  background: #3c413e;
+  border-color: #3c413e;
+}
+
+.directory-tools,
+.directory-create {
+  display: grid;
+  gap: 16px;
+  border: 1px solid rgba(32, 35, 33, 0.08);
+  border-radius: 2px;
+  padding: 18px;
+  background: #fff;
+}
+
+.directory-search {
+  position: relative;
+}
+
+.directory-search svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  color: #718477;
+  pointer-events: none;
+}
+
+.directory-board .directory-search input,
+.directory-board .directory-field input,
+.directory-board .directory-field select {
+  width: 100%;
+  height: 48px;
+  box-sizing: border-box;
+  border: 1px solid rgba(32, 35, 33, 0.12);
+  border-radius: 2px;
+  background: #f5f2ec;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.95rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.directory-board .directory-search input {
+  padding: 0 14px 0 42px;
+}
+
+.directory-board .directory-field input,
+.directory-board .directory-field select {
+  padding: 0 14px;
+  background-color: #f5f2ec;
+}
+
+.directory-board .directory-field select {
+  appearance: none;
+  padding-right: 36px;
+  background-image: linear-gradient(45deg, transparent 50%, #718477 50%), linear-gradient(135deg, #718477 50%, transparent 50%);
+  background-position: calc(100% - 18px) 21px, calc(100% - 12px) 21px;
+  background-repeat: no-repeat;
+  background-size: 6px 6px, 6px 6px;
+}
+
+.directory-board .directory-search input:focus,
+.directory-board .directory-field input:focus,
+.directory-board .directory-field select:focus {
+  outline: none;
+  border-color: #b69a78;
+  background-color: #fff;
+  box-shadow: 0 0 0 3px rgba(182, 154, 120, 0.22);
+}
+
+.directory-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: end;
+}
+
+.directory-board .directory-field {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.directory-create-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.directory-note,
+.directory-error,
+.directory-empty {
+  margin: 0;
+  border-radius: 2px;
+  padding: 14px 16px;
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.directory-note {
+  background: #e7eee9;
+  color: #202321;
+}
+
+.directory-error {
+  background: #f6ebe6;
+  color: #8a3d32;
+}
+
+.directory-table-wrap {
+  overflow-x: auto;
+  border: 1px solid rgba(32, 35, 33, 0.08);
+  border-radius: 2px;
+  background: #fff;
+}
+
+.directory-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.directory-table th {
+  padding: 14px 16px;
+  background: #f5f2ec;
+  color: #718477;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.directory-table td {
+  padding: 16px;
+  border-top: 1px solid rgba(32, 35, 33, 0.08);
+  vertical-align: middle;
+  color: #202321;
+}
+
+.directory-table tbody tr {
+  transition: background-color 160ms ease;
+}
+
+.directory-table tbody tr:hover {
+  background: #fbfaf7;
+}
+
+.directory-name {
+  color: #202321;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: 1.35rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  text-decoration: none;
+}
+
+.directory-name:hover {
+  color: #b69a78;
+}
+
+.directory-contact {
+  display: grid;
+  gap: 3px;
+}
+
+.directory-contact span {
+  color: #5e625e;
+  font-weight: 500;
+}
+
+.directory-contact small {
+  color: #718477;
+  font-size: 0.8rem;
+}
+
+.directory-client {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.directory-status,
+.directory-review {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  border-radius: 2px;
+  padding: 0 8px;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.directory-status--lead { background: #f3eee6; color: #6d5a40; }
+.directory-status--active { background: #e7eee9; color: #3e5246; }
+.directory-status--completed { background: #eaeaf0; color: #3d3d48; }
+.directory-status--archived { background: #f5f2ec; color: #8a8178; }
+.directory-review { background: #f6ebe6; color: #7a4e3e; }
+
+.directory-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.directory-empty {
+  border: 1px solid rgba(32, 35, 33, 0.08);
+  background: #fff;
+  color: #718477;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: 1.55rem;
+  font-style: italic;
+  text-align: center;
+}
+
+.directory-skeleton {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid rgba(32, 35, 33, 0.08);
+  border-radius: 2px;
+}
+
+.directory-skeleton span {
+  display: block;
+  height: 18px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #f5f2ec 0%, #eaeaf0 50%, #f5f2ec 100%);
+  background-size: 200% 100%;
+  animation: directory-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes directory-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.directory-secondary:focus-visible,
+.directory-primary:focus-visible,
+.directory-apply:focus-visible,
+.directory-name:focus-visible {
+  outline: 1px solid #b69a78;
+  outline-offset: 3px;
+}
+
+@media (max-width: 800px) {
+  .directory-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .directory-controls,
+  .directory-create-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .directory-apply {
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .panel-main:has(.directory-board) {
+    padding-top: 20px;
+  }
+
+  .directory-header {
+    padding-right: 56px;
+  }
+
+  .directory-actions,
+  .directory-secondary,
+  .directory-primary {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .directory-secondary,
+  .directory-primary,
+  .directory-apply,
+  .directory-table tbody tr,
+  .directory-skeleton span {
+    transition: none;
+    animation: none;
+  }
+}

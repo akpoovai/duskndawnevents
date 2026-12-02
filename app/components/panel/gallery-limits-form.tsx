@@ -31,67 +31,75 @@ export function GalleryLimitsForm({
   message?: string;
 }) {
   return (
-    <section className="panel-section gallery-limits-form">
-      <p className="panel-kicker">Gallery selection settings</p>
-      <p className="panel-status">These limits apply in the client portal. Saving updates Firestore immediately.</p>
+    <section className="client-gallery-card gallery-limits-form" aria-label="Limits">
+      <header className="client-gallery-card-head">
+        <div>
+          <h2>Limits</h2>
+          <p>These limits apply when the client marks favourites and album photos.</p>
+        </div>
+      </header>
 
-      <div className="panel-metrics album-metrics">
+      <div className="client-gallery-limit-stats">
         <article>
-          <p className="panel-kicker">Favourites in use</p>
-          <p>
+          <span>Favourites in use</span>
+          <strong>
             {stats.favouriteCount} / {stats.favouriteLimit}
-          </p>
-          <p className="panel-kicker">{stats.favouriteRemaining} remaining</p>
+          </strong>
+          <em>{stats.favouriteRemaining} remaining</em>
         </article>
         <article>
-          <p className="panel-kicker">Album selections in use</p>
-          <p>
+          <span>Album picks in use</span>
+          <strong>
             {stats.selectionCount} / {stats.selectionLimit}
-          </p>
-          <p className="panel-kicker">{stats.selectionRemaining} remaining</p>
+          </strong>
+          <em>{stats.selectionRemaining} remaining</em>
         </article>
       </div>
 
       <form
-        className="panel-form"
+        className="client-gallery-limit-form"
         onSubmit={(e) => {
           e.preventDefault();
           onSave();
         }}
       >
-        <label>
-          Favourite photo limit
-          <input
-            type="number"
-            min={1}
-            max={5000}
-            value={Number.isFinite(favLimit) ? favLimit : ""}
-            onChange={(e) => onFavLimit(Number(e.target.value))}
-            required
-          />
-        </label>
-        <p className="panel-kicker">Minimum {stats.favouriteCount} (current favourites).</p>
-
-        <label>
-          Album photo selection limit
-          <input
-            type="number"
-            min={1}
-            max={5000}
-            value={Number.isFinite(selLimit) ? selLimit : ""}
-            onChange={(e) => onSelLimit(Number(e.target.value))}
-            required
-          />
-        </label>
-        <p className="panel-kicker">Minimum {stats.selectionCount} (current album selections).</p>
-
-        <button className="panel-button" type="submit" disabled={saving}>
+        <div className="client-gallery-limit-fields">
+          <div>
+            <label>
+              Favourite photo limit
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={Number.isFinite(favLimit) ? favLimit : ""}
+                onChange={(e) => onFavLimit(Number(e.target.value))}
+                required
+              />
+            </label>
+            <p>Cannot be lower than the {stats.favouriteCount} favourites already chosen.</p>
+          </div>
+          <div>
+            <label>
+              Album photo selection limit
+              <input
+                type="number"
+                min={1}
+                max={5000}
+                value={Number.isFinite(selLimit) ? selLimit : ""}
+                onChange={(e) => onSelLimit(Number(e.target.value))}
+                required
+              />
+            </label>
+            <p>Cannot be lower than the {stats.selectionCount} album photos already chosen.</p>
+          </div>
+        </div>
+        <button className="client-gallery-add" type="submit" disabled={saving}>
           {saving ? "Saving…" : "Save limits"}
         </button>
       </form>
 
-      {message && <p className="panel-success">{message}</p>}
-      {error && <p className="panel-error">{error}</p>}
+      {message && <p className="client-gallery-note">{message}</p>}
+      {error && <p className="client-gallery-alert">{error}</p>}
     </section>
   );
 }
