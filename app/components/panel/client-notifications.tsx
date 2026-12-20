@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePortalContext } from "./portal";
 
 type Row = {
@@ -15,6 +15,7 @@ type Row = {
 
 export function ClientNotificationBell() {
   const { call, session } = usePortalContext();
+  const loadedRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState<Row[]>([]);
@@ -23,6 +24,7 @@ export function ClientNotificationBell() {
     const data = await call("/api/client/notifications");
     setItems((data.items as Row[]) ?? []);
     setUnread(Number(data.unread ?? 0));
+    loadedRef.current = true;
   }, [call]);
 
   useEffect(() => {
@@ -41,7 +43,7 @@ export function ClientNotificationBell() {
         aria-expanded={open}
         onClick={() => {
           setOpen((value) => !value);
-          if (!open) load().catch(() => undefined);
+          if (!open && !loadedRef.current) load().catch(() => undefined);
         }}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

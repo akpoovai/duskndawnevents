@@ -63,6 +63,7 @@ type AdminDownloadPermissionProps = {
   requestAt: number | null;
   resolvedAt: number | null;
   busy?: boolean;
+  canDecide?: boolean;
   onApprove: () => void;
   onReject: () => void;
 };
@@ -74,6 +75,7 @@ export function AdminDownloadPermissionPanel({
   requestAt,
   resolvedAt,
   busy,
+  canDecide = false,
   onApprove,
   onReject,
 }: AdminDownloadPermissionProps) {
@@ -89,14 +91,18 @@ export function AdminDownloadPermissionPanel({
             {eventName}
           </p>
           {requestAt ? <p className="panel-kicker">Requested {new Date(requestAt).toLocaleString()}</p> : null}
-          <div className="panel-actions">
-            <button type="button" className="panel-button" disabled={busy} onClick={onApprove}>
-              Approve downloads
-            </button>
-            <button type="button" className="panel-button-quiet" disabled={busy} onClick={onReject}>
-              Decline request
-            </button>
-          </div>
+          {canDecide ? (
+            <div className="panel-actions">
+              <button type="button" className="panel-button" disabled={busy} onClick={onApprove}>
+                Approve downloads
+              </button>
+              <button type="button" className="panel-button-quiet" disabled={busy} onClick={onReject}>
+                Decline request
+              </button>
+            </div>
+          ) : (
+            <p className="panel-status">An owner reviews download requests.</p>
+          )}
         </section>
       )}
       {status !== "none" && (

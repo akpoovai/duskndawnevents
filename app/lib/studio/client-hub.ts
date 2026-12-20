@@ -160,6 +160,7 @@ export const ACTIVITY_COPY: Record<string, (meta: Record<string, unknown>) => { 
   album_page_approved: (meta) => ({ title: `Client approved album page ${meta.pageNumber ?? ""}`, href: meta.albumId ? `/admin/albums/${meta.albumId}` : undefined }),
   album_page_revision: (meta) => ({ title: `Client requested changes on page ${meta.pageNumber ?? ""}`, href: meta.albumId ? `/admin/albums/${meta.albumId}` : undefined }),
   album_finally_approved: (meta) => ({ title: "Final album approval recorded", href: meta.albumId ? `/admin/albums/${meta.albumId}` : undefined }),
+  album_reopened: (meta) => ({ title: "Final album approval reopened", href: meta.albumId ? `/admin/albums/${meta.albumId}` : undefined }),
   internal_note_added: () => ({ title: "Internal note added" }),
   enquiry_converted: (meta) => ({ title: "Enquiry converted to client", href: meta.enquiryId ? `/admin/enquiries/${meta.enquiryId}` : undefined }),
 };

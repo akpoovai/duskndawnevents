@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { about, connect, contact, footer, navLeft, navRight, selectedWorks, works, type SelectedWorkFrame } from "../content/site";
+import { about, businessDetails, contact, footer, navLeft, navRight, selectedWorks, works, type SelectedWorkFrame } from "../content/site";
 import { loadInstagramGallery } from "../lib/instagram";
 import { TestimonialSlider } from "./testimonial-slider";
 import { WorksMasonry } from "./works-masonry";
@@ -78,32 +78,7 @@ export function TestimonialsSection() {
   );
 }
 
-export function ConnectSection() {
-  return (
-    <section id="contact" className="connect">
-      <Image src={connect.image.src} alt={connect.image.alt} fill sizes="100vw" className="connect-image" />
-      <div className="connect-shade" aria-hidden="true" />
-      <div className="connect-copy">
-        <h1>{connect.title}</h1>
-        <div className="connect-row">
-          <p className="eyebrow connect-lead">{connect.lead}</p>
-          <div className="connect-actions">
-            <a className="button button--on-photo" href={connect.href}>
-              {connect.cta}
-            </a>
-            <Link className="button button--on-photo button--enquire" href="/contact">
-              Enquire
-            </Link>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-export async function SiteFooter() {
-  const links = [...navLeft, ...navRight];
-  const year = 2026;
+export async function InstagramSection() {
   const gallery = await loadInstagramGallery();
   const fallbackTiles = footer.instagramPhotos.map((photo) => ({
     key: photo.src,
@@ -125,10 +100,11 @@ export async function SiteFooter() {
   const tiles = liveTiles.length > 0 ? [...liveTiles, ...fallbackTiles].slice(0, 6) : fallbackTiles;
 
   return (
-    <footer className="footer">
-      <a className="eyebrow footer-insta-label" href={contact.instagramHref} target="_blank" rel="noopener noreferrer">
-        {footer.instagramLabel}
-      </a>
+    <section className="footer-gallery" aria-labelledby="instagram-heading">
+      <div className="footer-gallery-intro">
+        <h2 id="instagram-heading">{footer.instagramHeading}</h2>
+        <p>{footer.instagramDescription}</p>
+      </div>
       <ul className="insta-grid">
         {tiles.map((photo) => (
           <li key={photo.key}>
@@ -139,51 +115,82 @@ export async function SiteFooter() {
               tabIndex={photo.remote ? undefined : -1}
               aria-hidden={photo.remote ? undefined : true}
             >
-              <Image src={photo.src} alt={photo.alt} fill sizes="16vw" />
+              <Image src={photo.src} alt={photo.alt} fill sizes="(max-width: 900px) 32vw, 16vw" />
             </a>
           </li>
         ))}
       </ul>
-      <a className="footer-handle" href={contact.instagramHref} target="_blank" rel="noopener noreferrer">
-        {contact.instagramHandle}
-      </a>
-      <div className="socials">
-        {contact.facebookHref ? (
-          <a href={contact.facebookHref} aria-label="Facebook" target="_blank" rel="noopener noreferrer">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="currentColor" d="M14.5 8.5V6.8c0-.7.5-1 1.2-1H17V3h-2.2C12.2 3 11 4.4 11 6.6v1.9H9V11h2v10h3.5V11H17l.4-2.5h-2.9z" />
-            </svg>
-          </a>
-        ) : null}
-        <a href={contact.instagramHref} aria-label="Instagram" target="_blank" rel="noopener noreferrer">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M12 7.4A4.6 4.6 0 1 0 16.6 12 4.6 4.6 0 0 0 12 7.4zm0 7.6A3 3 0 1 1 15 12a3 3 0 0 1-3 3zm5.8-8.9a1.1 1.1 0 1 1-1.1-1.1 1.1 1.1 0 0 1 1.1 1.1zM12 4.8c-1.5 0-1.7 0-2.3.1a4.4 4.4 0 0 0-1.5.3 2.9 2.9 0 0 0-1.1 1.1 4.4 4.4 0 0 0-.3 1.5c-.1.6-.1.8-.1 2.2s0 1.6.1 2.3a4.4 4.4 0 0 0 .3 1.5 2.9 2.9 0 0 0 1.1 1.1 4.4 4.4 0 0 0 1.5.3c.6.1.8.1 2.3.1s1.7 0 2.3-.1a4.4 4.4 0 0 0 1.5-.3 2.9 2.9 0 0 0 1.1-1.1 4.4 4.4 0 0 0 .3-1.5c.1-.7.1-.8.1-2.3s0-1.6-.1-2.2a4.4 4.4 0 0 0-.3-1.5 2.9 2.9 0 0 0-1.1-1.1 4.4 4.4 0 0 0-1.5-.3c-.6-.1-.8-.1-2.3-.1zm0-1.6c1.5 0 1.7 0 2.3.1a6 6 0 0 1 2 .4 4.5 4.5 0 0 1 2.6 2.6 6 6 0 0 1 .4 2c0 .6.1.8.1 2.3s0 1.7-.1 2.3a6 6 0 0 1-.4 2 4.5 4.5 0 0 1-2.6 2.6 6 6 0 0 1-2 .4c-.6 0-.8.1-2.3.1s-1.7 0-2.3-.1a6 6 0 0 1-2-.4 4.5 4.5 0 0 1-2.6-2.6 6 6 0 0 1-.4-2c0-.6-.1-.8-.1-2.3s0-1.7.1-2.3a6 6 0 0 1 .4-2 4.5 4.5 0 0 1 2.6-2.6 6 6 0 0 1 2-.4c.6 0 .8-.1 2.3-.1z" />
-          </svg>
-        </a>
-        {contact.youtubeChannelHref ? (
-          <a href={contact.youtubeChannelHref} aria-label="YouTube" target="_blank" rel="noopener noreferrer">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="currentColor" d="M23 12.2s0-3.2-.4-4.6a3 3 0 0 0-2.1-2.1C18.9 5 12 5 12 5s-6.9 0-8.5.5a3 3 0 0 0-2.1 2.1C1 9 1 12.2 1 12.2s0 3.2.4 4.6a3 3 0 0 0 2.1 2.1C5.1 19.4 12 19.4 12 19.4s6.9 0 8.5-.5a3 3 0 0 0 2.1-2.1c.4-1.4.4-4.6.4-4.6zM9.8 15.5v-6.6l6.3 3.3z" />
-            </svg>
-          </a>
-        ) : null}
-      </div>
-      <div className="footer-bar">
-        <p className="copyright">
-          <span>© {year}</span>
-          <span>{footer.copyright}</span>
-        </p>
-        <ul className="footer-nav">
-          {links.map((item) => (
-            <li key={item.label}>
+    </section>
+  );
+}
+
+export function SiteFooter() {
+  const year = 2027;
+  const links = [...navLeft, ...navRight];
+
+  return (
+    <footer className="footer">
+      <div className="footer-panel">
+        <div className="footer-brand-block">
+          <Link href="/" className="footer-brand">
+            {businessDetails.name}
+          </Link>
+          {contact.phoneE164 ? (
+            <a className="footer-phone" href={contact.phoneHref}>
+              {contact.phoneDisplay}
+            </a>
+          ) : null}
+          <div className="footer-social">
+            <a className="footer-instagram" href={contact.instagramHref} aria-label="Visit Dusk & Dawn Events on Instagram" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <defs>
+                  <linearGradient id="dusk-instagram" x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stopColor="#f9ce34" />
+                    <stop offset="0.45" stopColor="#ee2a7b" />
+                    <stop offset="1" stopColor="#6228d7" />
+                  </linearGradient>
+                </defs>
+                <path className="ig-ink" fill="currentColor" fillRule="evenodd" d="M12 0C8.74 0 8.333.015 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.74 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324zM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881z" />
+                <path className="ig-color" fill="url(#dusk-instagram)" fillRule="evenodd" d="M12 0C8.74 0 8.333.015 7.053.072 2.695.272.273 2.69.073 7.052.014 8.333 0 8.74 0 12c0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98C15.668.014 15.259 0 12 0zm0 5.838a6.162 6.162 0 1 0 0 12.324 6.162 6.162 0 0 0 0-12.324zM12 16a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm6.406-11.845a1.44 1.44 0 1 0 0 2.881 1.44 1.44 0 0 0 0-2.881z" />
+              </svg>
+            </a>
+            <a className="footer-gmail" href={contact.gmailHref} aria-label={`Email Dusk & Dawn Events at ${contact.gmailDisplay}`}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M1.6 18.2V7.35L6.1 10.7v9.55H3.45A1.85 1.85 0 0 1 1.6 18.2Z" />
+                <path fill="#34A853" d="M17.9 20.25V10.7L22.4 7.35V18.2a1.85 1.85 0 0 1-1.85 1.85H17.9Z" />
+                <path fill="#FBBC04" d="M17.9 10.7 22.4 7.35c0-1.48-1.7-2.32-2.88-1.44L17.9 7.05v3.65Z" />
+                <path fill="#C5221F" d="M1.6 7.35 6.1 10.7V7.05L4.48 5.91C3.3 5.03 1.6 5.87 1.6 7.35Z" />
+                <path fill="#EA4335" d="M6.1 7.05v3.65L12 15.05l5.9-4.35V7.05L12 11.48 6.1 7.05Z" />
+              </svg>
+            </a>
+          </div>
+        </div>
+        <nav className="footer-nav-wrap" aria-label="Footer">
+          <ul className="footer-nav">
+            {links.map((item) => (
+              <li key={item.href}>
+                <Link href={item.href}>{item.label}</Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <ul className="footer-account">
+          <li>
+            <Link href="/client/login">Client Login</Link>
+          </li>
+          <li>
+            <Link href="/admin/login">Admin Login</Link>
+          </li>
+          {footer.policies.map((item) => (
+            <li key={item.href}>
               <Link href={item.href}>{item.label}</Link>
             </li>
           ))}
         </ul>
+        <p className="copyright">
+          © {year} {footer.copyright}
+        </p>
       </div>
-      <p className="footer-privacy">
-        <Link href={footer.privacy.href}>{footer.privacy.label}</Link>
-      </p>
     </footer>
   );
 }

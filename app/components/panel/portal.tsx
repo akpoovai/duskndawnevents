@@ -2,15 +2,21 @@
 
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { auth } from "../../lib/firebase";
+import { getClientAuth } from "../../lib/firebase";
+import { SESSION_REVOCATION_FAILED } from "../../lib/session-revocation";
 
 export type PortalSession = {
   uid: string;
   email: string;
-  role: "staff" | "client";
+  role: "owner" | "staff" | "client";
   name: string;
   status: "active";
 };
+
+function sessionMatches(area: "staff" | "client", role: unknown) {
+  if (area === "client") return role === "client";
+  return role === "staff" || role === "owner";
+}
 
 type PortalValue = {
   ready: boolean;
@@ -38,7 +44,8 @@ export function usePortal(role: "staff" | "client"): PortalValue {
   const [session, setSession] = useState<PortalSession | null | undefined>(undefined);
 
   useEffect(() => {
-    return onAuthStateChanged(auth, async (next) => {
+    const clientAuth = getClientAuth();
+    return onAuthStateChanged(clientAuth, async (next) => {
       setUser(next);
       if (!next) {
         setSession(null);
@@ -48,8 +55,8 @@ export function usePortal(role: "staff" | "client"): PortalValue {
         const token = await next.getIdToken();
         const response = await fetch("/api/session", { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
         const data = await response.json();
-        if (!response.ok || data.role !== role) {
-          if (data.role && data.role !== role) await signOut(auth);
+        if (!response.ok || !sessionMatches(role, data.role)) {
+          if (data.role && !sessionMatches(role, data.role)) await signOut(clientAuth);
           setSession(null);
         } else setSession(data);
       } catch {
@@ -79,7 +86,32 @@ export function usePortal(role: "staff" | "client"): PortalValue {
         if (!response.ok) throw new Error(data.error || "Request failed.");
         return data;
       },
-      logout: () => signOut(auth),
+      async logout() {
+        if (!user) throw new Error(SESSION_REVOCATION_FAILED);
+        let token = "";
+        try {
+          token = await user.getIdToken();
+        } catch {
+          throw new Error(SESSION_REVOCATION_FAILED);
+        }
+        let response: Response;
+        try {
+          response = await fetch("/api/session/logout", {
+            method: "POST",
+            cache: "no-store",
+            headers: { authorization: `Bearer ${token}` },
+          });
+        } catch {
+          throw new Error(SESSION_REVOCATION_FAILED);
+        }
+        if (response.status === 401) {
+          await signOut(getClientAuth());
+          return;
+        }
+        const data = (await response.json().catch(() => null)) as { revoked?: unknown } | null;
+        if (!response.ok || data?.revoked !== true) throw new Error(SESSION_REVOCATION_FAILED);
+        await signOut(getClientAuth());
+      },
     }),
     [session, user],
   );
@@ -88,16 +120,16 @@ export function usePortal(role: "staff" | "client"): PortalValue {
 export async function signInPortal(email: string, password: string, role: "staff" | "client") {
   let credential;
   try {
-    credential = await signInWithEmailAndPassword(auth, email, password);
+    credential = await signInWithEmailAndPassword(getClientAuth(), email, password);
   } catch {
     throw new Error("The email or password is incorrect.");
   }
   const token = await credential.user.getIdToken();
   const response = await fetch("/api/session", { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
   const data = await response.json();
-  if (!response.ok || data.role !== role) {
-    await signOut(auth);
-    throw new Error(data.role && data.role !== role ? "This account does not have access here." : data.error || "Sign in failed.");
+  if (!response.ok || !sessionMatches(role, data.role)) {
+    await signOut(getClientAuth());
+    throw new Error(data.role && !sessionMatches(role, data.role) ? "This account does not have access here." : data.error || "Sign in failed.");
   }
   return data as PortalSession;
 }

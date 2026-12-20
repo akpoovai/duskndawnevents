@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { sendPasswordResetEmail } from "firebase/auth";
 import { signInPortal } from "../../components/panel/portal";
-import { auth } from "../../lib/firebase";
+import { getClientAuth } from "../../lib/firebase";
 import { clearClientSignedOut, clientSignedOut } from "../client-history";
 import "./login.css";
 
@@ -114,7 +114,7 @@ export default function ClientLoginPage() {
                 return;
               }
               try {
-                await sendPasswordResetEmail(auth, email);
+                await sendPasswordResetEmail(getClientAuth(), email);
                 setError("");
                 alert("Password reset email sent. Check your inbox.");
               } catch {

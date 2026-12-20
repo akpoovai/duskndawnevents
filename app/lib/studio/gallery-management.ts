@@ -2,7 +2,7 @@ import "server-only";
 
 import { adminDb } from "../firebase-admin";
 import { ForbiddenError } from "../auth-server";
-import { clientDownloadPermitted, eventFrom, listEvents, ownedEvent, PlatformError, requireStaff, type StudioEvent } from "../platform";
+import { clientDownloadPermitted, eventFrom, listEvents, ownedEvent, PlatformError, requireOwner, requireStaff, type StudioEvent } from "../platform";
 import { markSelectionCompletionNotificationRead } from "./admin-notifications";
 import { notifyClientPortal } from "./client-portal-notifications";
 import { logActivity } from "./activity";
@@ -231,7 +231,7 @@ export async function staffResolveDownload(
   eventId: string,
   decision: "approve" | "reject",
 ) {
-  const staff = await requireStaff(request);
+  const staff = await requireOwner(request);
   await ownedEvent(request, eventId);
   const event = await requireClientEvent(clientId, eventId);
   if (event.downloadPermissionStatus !== "pending") {

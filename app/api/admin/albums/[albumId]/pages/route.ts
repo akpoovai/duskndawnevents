@@ -1,7 +1,7 @@
 import { handlePlatform, readJson } from "../../../../../lib/platform";
 import {
   completeAlbumPageUpload,
-  listAlbumPages,
+  getAlbumWithPages,
   presignAlbumPageUpload,
   reorderAlbumPages,
 } from "../../../../../lib/studio/album-projects";
@@ -11,7 +11,7 @@ export async function GET(request: Request, context: { params: Promise<{ albumId
   const { albumId } = await context.params;
   return handlePlatform(async () => {
     await requireStaffSession(request);
-    return listAlbumPages(albumId);
+    return (await getAlbumWithPages(albumId, { viewer: true })).pages;
   });
 }
 

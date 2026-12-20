@@ -3,46 +3,41 @@ import "server-only";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { adminDb } from "../firebase-admin";
-import { r2BucketName, r2Client } from "../r2";
+import { getR2BucketName, r2Client, r2IsDisabled } from "../r2";
 import { ForbiddenError } from "../auth-server";
 import { assertClientGalleryUnlocked, clientDownloadPermitted, eventFrom } from "../platform";
 import { logActivity } from "./activity";
+import { prepareFinalDownloadSet, type ExcludedFinalDownload } from "./final-photographs";
 
 export type DownloadJob = {
   id: string;
   eventId: string;
   clientId: string;
-  type: "selected" | "gallery" | "sub_gallery";
+  type: "final" | "selected" | "gallery" | "sub_gallery";
   subGalleryId: string | null;
   status: "ready" | "failed";
   manifest: { assetId: string; url: string; filename: string }[];
+  excluded: ExcludedFinalDownload[];
   createdAt: number;
   expiresAt: number;
   error: string | null;
 };
 
-async function signedManifest(eventId: string, assetDocs: FirebaseFirestore.QueryDocumentSnapshot[]) {
-  return Promise.all(
-    assetDocs.map(async (doc) => {
-      const key = String(doc.data().key ?? "");
-      const filename = String(doc.data().originalFilename ?? "download");
-      const url = await getSignedUrl(
-        r2Client,
-        new GetObjectCommand({ Bucket: r2BucketName, Key: key, ResponseContentDisposition: `attachment; filename="${filename.replace(/[^\w.\- ()]/g, "")}"` }),
-        { expiresIn: 3600 },
-      );
-      return { assetId: doc.id, url, filename };
+async function signedDownloadUrl(key: string, filename: string) {
+  const safeName = filename.replace(/[^\w.\- ()]/g, "") || "download";
+  if (r2IsDisabled()) return `http://127.0.0.1:0/${key}`;
+  return getSignedUrl(
+    r2Client,
+    new GetObjectCommand({
+      Bucket: getR2BucketName(),
+      Key: key,
+      ResponseContentDisposition: `attachment; filename="${safeName}"`,
     }),
+    { expiresIn: 3600 },
   );
 }
 
-export async function createDownloadJob(input: {
-  eventId: string;
-  clientId: string;
-  type: DownloadJob["type"];
-  subGalleryId?: string | null;
-  selectedOnly?: boolean;
-}) {
+export async function createDownloadJob(input: { eventId: string; clientId: string }) {
   const eventRef = adminDb.collection("events").doc(input.eventId);
   const eventSnap = await eventRef.get();
   if (!eventSnap.exists) throw new ForbiddenError("Event was not found.");
@@ -52,16 +47,14 @@ export async function createDownloadJob(input: {
   if (!clientDownloadPermitted(event)) {
     throw new ForbiddenError("Download permission has not been approved for this gallery.");
   }
-  const snapshot = await eventRef.collection("assets").where("status", "==", "completed").get();
-  let docs = snapshot.docs;
-  if (input.selectedOnly || input.type === "selected") {
-    const selections = await adminDb.collection("events").doc(input.eventId).collection("selections").get();
-    const selectedIds = new Set(selections.docs.map((doc) => doc.id));
-    docs = docs.filter((doc) => selectedIds.has(doc.id));
-  } else if (input.type === "sub_gallery" && input.subGalleryId) {
-    docs = docs.filter((doc) => String(doc.data().subGalleryId ?? "main") === input.subGalleryId);
-  }
-  const manifest = await signedManifest(input.eventId, docs);
+  const prepared = await prepareFinalDownloadSet(input.eventId);
+  const manifest = await Promise.all(
+    prepared.files.map(async (file) => ({
+      assetId: file.assetId,
+      filename: file.filename.replace(/[^\w.\- ()]/g, "") || "download",
+      url: await signedDownloadUrl(file.storageKey, file.filename),
+    })),
+  );
   const downloadLimit = event.downloadLimit;
   const fileCount = manifest.length;
   if (downloadLimit > 0 && fileCount > 0) {
@@ -89,17 +82,27 @@ export async function createDownloadJob(input: {
   const job = {
     eventId: input.eventId,
     clientId: input.clientId,
-    type: input.type,
-    subGalleryId: input.subGalleryId ?? null,
+    type: "final" as const,
+    subGalleryId: null,
     status: "ready" as const,
     manifest,
+    excluded: prepared.excluded,
     createdAt: now,
     expiresAt: now + 24 * 60 * 60 * 1000,
-    error: manifest.length > 500 ? "Large gallery: download in batches from the manifest. Server-side ZIP is not used above 500 files." : null,
+    error:
+      manifest.length > 500
+        ? "More than 500 final photographs: download in batches. Server-side ZIP is not used."
+        : null,
+    message:
+      manifest.length === 0
+        ? "There are no final photographs available for download."
+        : prepared.excluded.length > 0
+          ? "Some photographs were left out because they are no longer approved for download."
+          : null,
   };
   await adminDb.collection("downloadJobs").doc(id).set(job);
   await logActivity({
-    type: input.selectedOnly ? "download_selected" : "download_gallery",
+    type: "download_gallery",
     clientId: input.clientId,
     eventId: input.eventId,
     actorUid: input.clientId,

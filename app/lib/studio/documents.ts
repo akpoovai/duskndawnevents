@@ -1,9 +1,11 @@
 import "server-only";
 
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { adminDb } from "../firebase-admin";
-import { r2BucketName, r2Client } from "../r2";
+import { PlatformError } from "../platform";
+import { getR2BucketName, noteDisabledObject, r2Client, r2IsDisabled } from "../r2";
+import { isMissingStorageObject } from "../r2-delete";
 import { DOCUMENT_TYPES } from "./constants";
 
 export type DocumentRecord = {
@@ -45,15 +47,28 @@ export async function presignDocumentUpload(clientId: string, input: { name: str
   const id = crypto.randomUUID();
   const ext = input.contentType.includes("pdf") ? "pdf" : "bin";
   const key = `clients/${clientId}/documents/${id}.${ext}`;
+  if (r2IsDisabled()) {
+    noteDisabledObject(key, { size: input.size, contentType: input.contentType, mode: "ok" });
+    return { documentId: id, uploadUrl: `http://127.0.0.1:0/${key}`, key };
+  }
   const url = await getSignedUrl(
     r2Client,
-    new PutObjectCommand({ Bucket: r2BucketName, Key: key, ContentType: input.contentType, ContentLength: input.size }),
+    new PutObjectCommand({ Bucket: getR2BucketName(), Key: key, ContentType: input.contentType, ContentLength: input.size }),
     { expiresIn: 600 },
   );
   return { documentId: id, uploadUrl: url, key };
 }
 
 export async function completeDocument(clientId: string, data: { documentId: string; key: string; name: string; type: string; eventId?: string; visibleToClient: boolean; notes: string }) {
+  if (!data.key.startsWith(`clients/${clientId}/documents/`)) {
+    throw new PlatformError(400, "The file has not been uploaded yet.");
+  }
+  try {
+    await r2Client.send(new HeadObjectCommand({ Bucket: getR2BucketName(), Key: data.key }));
+  } catch (error) {
+    if (isMissingStorageObject(error)) throw new PlatformError(400, "The file has not been uploaded yet.");
+    throw new PlatformError(503, "The document could not be verified.");
+  }
   const now = Date.now();
   const record = {
     clientId,
@@ -70,9 +85,18 @@ export async function completeDocument(clientId: string, data: { documentId: str
 }
 
 export async function documentDownloadUrl(key: string, filename: string) {
+  if (r2IsDisabled()) {
+    try {
+      await r2Client.send(new HeadObjectCommand({ Bucket: getR2BucketName(), Key: key }));
+    } catch (error) {
+      if (isMissingStorageObject(error)) throw new PlatformError(404, "Document was not found.");
+      throw new PlatformError(503, "The document could not be opened.");
+    }
+    return `http://127.0.0.1:0/${key}`;
+  }
   return getSignedUrl(
     r2Client,
-    new GetObjectCommand({ Bucket: r2BucketName, Key: key, ResponseContentDisposition: `attachment; filename="${filename.replace(/[^\w.\- ()]/g, "")}"` }),
+    new GetObjectCommand({ Bucket: getR2BucketName(), Key: key, ResponseContentDisposition: `attachment; filename="${filename.replace(/[^\w.\- ()]/g, "")}"` }),
     { expiresIn: 600 },
   );
 }
@@ -83,7 +107,7 @@ export async function deleteDocument(clientId: string, documentId: string) {
   if (!snap.exists) throw new Error("Document not found.");
   const key = snap.data()?.key;
   if (typeof key === "string") {
-    await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => undefined);
+    await r2Client.send(new DeleteObjectCommand({ Bucket: getR2BucketName(), Key: key })).catch(() => undefined);
   }
   await ref.delete();
 }

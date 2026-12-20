@@ -1,3 +1,5 @@
+import "server-only";
+
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -228,7 +230,8 @@ export async function completeInstagramLogin(code: string) {
     expiresAt: new Date(Date.now() + longLived.expiresIn * 1000).toISOString(),
   };
   const stored = await writeSession(session);
-  return { username: account.username, userId: account.userId, expiresAt: session.expiresAt, stored, accessToken: session.accessToken };
+  if (!stored) throw new Error("Instagram connection could not be saved.");
+  return { username: account.username, expiresAt: session.expiresAt };
 }
 
 async function exchangeCode(code: string) {
@@ -247,7 +250,7 @@ async function exchangeCode(code: string) {
   const payload = (await response.json()) as TokenResponse;
   const record = Array.isArray(payload.data) ? payload.data[0] : payload;
   if (!response.ok || !record?.access_token) {
-    throw new Error(payload.error_message || "Instagram did not return an access token.");
+    throw new Error("Instagram did not return an access token.");
   }
   const permissions = String(record.permissions ?? "")
     .split(/[,\s]+/)
@@ -309,8 +312,14 @@ function clean(value: string | undefined) {
   return trimmed;
 }
 
-function redact(message: string) {
-  return message.replace(/IG[A-Za-z0-9_-]{10,}/g, "[redacted]").replace(/access_token=[^&\s]+/g, "access_token=[redacted]");
+export function redact(message: string, extra: string[] = []) {
+  let output = message
+    .replace(/IG[A-Za-z0-9_-]{10,}/g, "[redacted]")
+    .replace(/(access_token|client_secret|code)=[^&\s"']+/gi, "$1=[redacted]");
+  for (const secret of extra) {
+    if (secret.length >= 8) output = output.split(secret).join("[redacted]");
+  }
+  return output;
 }
 
 type MediaItem = {

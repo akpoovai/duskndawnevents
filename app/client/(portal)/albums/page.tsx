@@ -23,12 +23,24 @@ export default function ClientAlbumsPage() {
   const { call, session } = usePortalContext();
   const [rows, setRows] = useState<AlbumCard[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!session) return;
+    let active = true;
     call("/api/client/albums")
-      .then((data) => setRows(data as unknown as AlbumCard[]))
-      .catch((reason) => setError(reason.message));
+      .then((data) => {
+        if (active) setRows(data as unknown as AlbumCard[]);
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof Error ? reason.message : "Could not load albums.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [session, call]);
 
   return (
@@ -39,12 +51,14 @@ export default function ClientAlbumsPage() {
         <p>Review the albums prepared for you.</p>
       </header>
       {error ? <p className="client-albums-alert" role="alert">{error}</p> : null}
-      {!error && rows.length === 0 ? (
+      {loading ? <p className="client-albums-status">Loading albums…</p> : null}
+      {!loading && !error && rows.length === 0 ? (
         <div className="client-albums-empty">
           <h2>No albums yet.</h2>
           <p>Albums will appear here when the studio sends them for review.</p>
         </div>
-      ) : (
+      ) : null}
+      {!loading && rows.length > 0 ? (
         <div className="client-albums-grid">
           {rows.map((row) => (
             <Link className="client-album-card" href={`/client/albums/${row.id}`} key={row.id}>
@@ -65,7 +79,7 @@ export default function ClientAlbumsPage() {
             </Link>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

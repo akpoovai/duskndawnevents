@@ -1,9 +1,17 @@
 import "server-only";
 
 import { adminDb } from "../firebase-admin";
+import { PlatformError } from "../platform";
 import { ENQUIRY_STATUSES } from "./constants";
 import { PUBLIC_EVENT_TYPES, PUBLIC_SERVICES_INTERESTED } from "../../content/enquiry-options";
+import { enquiryDigest, releaseEnquiryEmail, reserveEnquiryEmail, reserveEnquirySource } from "./enquiry-guard";
 import { notifyClient } from "./notifications";
+
+export class EnquiryInputError extends Error {
+  constructor() {
+    super("Enquiry input was rejected.");
+  }
+}
 
 export type EnquiryRecord = {
   id: string;
@@ -91,45 +99,47 @@ export async function listEnquiries(status?: string, search?: string) {
 
 export async function getEnquiry(enquiryId: string) {
   const snap = await adminDb.collection("enquiries").doc(enquiryId).get();
-  if (!snap.exists) throw new Error("Enquiry not found.");
+  if (!snap.exists) throw new PlatformError(404, "Enquiry not found.");
   return enquiryFrom(enquiryId, snap.data() ?? {});
 }
 
-export async function createEnquiry(body: Record<string, unknown>) {
-  const name = String(body.name ?? "").trim().slice(0, 180);
-  const email = String(body.email ?? "").trim().toLowerCase().slice(0, 180);
-  const phone = String(body.phone ?? "").trim().slice(0, 40);
-  const eventType = String(body.eventType ?? "").trim();
-  const servicesInterestedIn = String(body.servicesInterestedIn ?? "").trim();
-  const phoneDigits = phone.replace(/\D/g, "");
-  if (!name || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || phoneDigits.length < 8 || phoneDigits.length > 15) {
-    throw new Error("Name, a valid email, and phone number are required.");
+export async function createEnquiry(body: Record<string, unknown>, sourceKey: string | null) {
+  if (honeypotFilled(body.company)) {
+    if (sourceKey) await reserveEnquirySource(enquiryDigest(`source:${sourceKey}`));
+    console.info("Enquiry submission spam");
+    return { status: "accepted" as const };
   }
-  if (!eventType || !PUBLIC_EVENT_TYPES.includes(eventType as (typeof PUBLIC_EVENT_TYPES)[number])) {
-    throw new Error("Please select a valid event type.");
+  const input = enquiryInput(body);
+  const contentHash = enquiryDigest(
+    [input.email, input.phoneDigits, input.eventType, input.servicesInterestedIn, input.venue, input.eventDate, input.message].join("\n"),
+  );
+  const emailHash = enquiryDigest(`email:${input.email}`);
+  const emailGuard = await reserveEnquiryEmail(emailHash, contentHash);
+  if (emailGuard === "duplicate") return { status: "accepted" as const };
+  if (emailGuard === "limited") {
+    console.info("Enquiry submission limited");
+    return { status: "limited" as const };
   }
-  if (
-    !servicesInterestedIn ||
-    !PUBLIC_SERVICES_INTERESTED.includes(servicesInterestedIn as (typeof PUBLIC_SERVICES_INTERESTED)[number])
-  ) {
-    throw new Error("Please select the services you are interested in.");
+  if (sourceKey) {
+    const sourceGuard = await reserveEnquirySource(enquiryDigest(`source:${sourceKey}`));
+    if (sourceGuard === "limited") {
+      await releaseEnquiryEmail(emailHash, contentHash);
+      console.info("Enquiry submission limited");
+      return { status: "limited" as const };
+    }
   }
   const now = Date.now();
-  const recent = await adminDb.collection("enquiries").where("email", "==", email).limit(5).get();
-  if (recent.docs.some((doc) => now - Number(doc.data().createdAt ?? 0) < 2 * 60 * 1000)) {
-    throw new Error("We already received your enquiry. We will be in touch shortly.");
-  }
   const record = {
-    name,
-    phone,
-    email,
-    eventType,
-    eventDate: String(body.eventDate ?? "").trim().slice(0, 10),
-    location: String(body.location ?? body.venue ?? "").trim().slice(0, 240),
-    venue: String(body.venue ?? body.location ?? "").trim().slice(0, 240),
-    servicesInterestedIn,
-    sourceService: String(body.sourceService ?? "").trim().slice(0, 180),
-    message: String(body.message ?? "").trim().slice(0, 4000),
+    name: input.name,
+    phone: input.phone,
+    email: input.email,
+    eventType: input.eventType,
+    eventDate: input.eventDate,
+    location: input.venue,
+    venue: input.venue,
+    servicesInterestedIn: input.servicesInterestedIn,
+    sourceService: input.sourceService,
+    message: input.message,
     status: "new" as const,
     internalNotes: "",
     followUpNotes: "",
@@ -137,24 +147,103 @@ export async function createEnquiry(body: Record<string, unknown>) {
     photography: "",
     videography: "",
     packageInterest: "",
-    services: servicesInterestedIn,
+    services: input.servicesInterestedIn,
     createdAt: now,
     updatedAt: now,
     convertedClientId: null,
     convertedEventId: null,
   };
-  const ref = await adminDb.collection("enquiries").add(record);
-  await notifyClient(
-    {
-      channel: "email",
-      to: process.env.STUDIO_NOTIFICATION_EMAIL?.trim() || email,
-      subject: `New enquiry from ${name}`,
-      body: `<p>New enquiry from <strong>${name}</strong> (${phone}, ${email}).</p><p>Event: ${record.eventType} on ${record.eventDate || "TBD"}.</p><p>Services: ${record.servicesInterestedIn}. ${record.sourceService ? `From: ${record.sourceService}.` : ""}</p><p>${record.message}</p>`,
-      template: "enquiry_received",
-    },
-    ["email"],
-  );
-  return enquiryFrom(ref.id, { ...record });
+  try {
+    await adminDb.collection("enquiries").add(record);
+  } catch (error) {
+    await releaseEnquiryEmail(emailHash, contentHash);
+    throw error;
+  }
+  try {
+    const safe = {
+      name: escapeHtml(input.name),
+      phone: escapeHtml(input.phone),
+      email: escapeHtml(input.email),
+      eventType: escapeHtml(input.eventType),
+      eventDate: escapeHtml(input.eventDate || "TBD"),
+      services: escapeHtml(input.servicesInterestedIn),
+      source: escapeHtml(input.sourceService),
+      message: escapeHtml(input.message).replaceAll("\n", "<br>"),
+    };
+    await notifyClient(
+      {
+        channel: "email",
+        to: process.env.STUDIO_NOTIFICATION_EMAIL?.trim() || input.email,
+        subject: `New enquiry from ${input.name}`,
+        body: `<p>New enquiry from <strong>${safe.name}</strong> (${safe.phone}, ${safe.email}).</p><p>Event: ${safe.eventType} on ${safe.eventDate}.</p><p>Services: ${safe.services}. ${safe.source ? `From: ${safe.source}.` : ""}</p><p>${safe.message}</p>`,
+        template: "enquiry_received",
+      },
+      ["email"],
+    );
+  } catch (error) {
+    console.error("Enquiry notification failed", error instanceof Error ? error.name : "Error");
+  }
+  return { status: "accepted" as const };
+}
+
+function enquiryInput(body: Record<string, unknown>) {
+  const name = plainText(body.name, 180);
+  const email = plainText(body.email, 180).toLowerCase();
+  const phone = plainText(body.phone, 40);
+  const eventType = plainText(body.eventType, 80);
+  const servicesInterestedIn = plainText(body.servicesInterestedIn, 80);
+  const venue = plainText(typeof body.venue === "string" && body.venue.trim() ? body.venue : body.location, 240);
+  const message = plainText(body.message, 4000, true);
+  const eventDate = plainText(body.eventDate, 10);
+  const sourceService = plainText(body.sourceService, 180);
+  const phoneDigits = phone.replace(/\D/g, "");
+  if (
+    !name ||
+    !email ||
+    !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,}$/i.test(email) ||
+    phoneDigits.length < 8 ||
+    phoneDigits.length > 15 ||
+    !venue ||
+    !message
+  ) {
+    throw new EnquiryInputError();
+  }
+  if (!PUBLIC_EVENT_TYPES.includes(eventType as (typeof PUBLIC_EVENT_TYPES)[number])) throw new EnquiryInputError();
+  if (!PUBLIC_SERVICES_INTERESTED.includes(servicesInterestedIn as (typeof PUBLIC_SERVICES_INTERESTED)[number])) {
+    throw new EnquiryInputError();
+  }
+  if (eventDate && !isDate(eventDate)) throw new EnquiryInputError();
+  return { name, email, phone, phoneDigits, eventType, servicesInterestedIn, venue, message, eventDate, sourceService };
+}
+
+function honeypotFilled(value: unknown) {
+  if (typeof value === "string") return value.trim().length > 0;
+  return value != null;
+}
+
+function plainText(value: unknown, max: number, multiline = false) {
+  if (value == null) return "";
+  if (typeof value !== "string") throw new EnquiryInputError();
+  if (value.length > max) throw new EnquiryInputError();
+  const withoutControls = value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  const text = multiline ? withoutControls : withoutControls.replace(/[\r\n\t]/g, " ");
+  return text.replace(/<[^>]*>/g, "").replace(/[ \t]+\n/g, "\n").trim();
+}
+
+function isDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 export async function updateEnquiry(
@@ -163,7 +252,7 @@ export async function updateEnquiry(
 ) {
   const ref = adminDb.collection("enquiries").doc(enquiryId);
   const snap = await ref.get();
-  if (!snap.exists) throw new Error("Enquiry not found.");
+  if (!snap.exists) throw new PlatformError(404, "Enquiry not found.");
   const current = snap.data() ?? {};
   let status = current.status;
   if (patch.status) {

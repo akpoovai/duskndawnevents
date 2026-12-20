@@ -41,7 +41,7 @@ export function DeleteClientDialog({
           <li>Gallery favourites, album selections, and download records</li>
           <li>Client portal notifications and related admin alerts</li>
         </ul>
-        <p>A lightweight business record is saved in Client Records and kept permanently.</p>
+        <p>A lightweight business record is saved in Client Records and kept permanently. Payments, receipt files, activity, and client documents stay on record.</p>
         <label>
           Archive status
           <select value={recordStatus} onChange={(e) => setRecordStatus(e.target.value as "completed" | "album_issued")}>

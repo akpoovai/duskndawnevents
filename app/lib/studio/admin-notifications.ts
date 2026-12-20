@@ -110,16 +110,11 @@ export async function processDueReminders() {
 }
 
 export async function listAdminNotifications(limit = 40) {
-  await processDueReminders();
-  const snapshot = await adminDb.collection("adminNotifications").get();
-  return snapshot.docs
-    .map((doc) => notificationFrom(doc.id, doc.data()))
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, limit);
+  const snapshot = await adminDb.collection("adminNotifications").orderBy("createdAt", "desc").limit(limit).get();
+  return snapshot.docs.map((doc) => notificationFrom(doc.id, doc.data()));
 }
 
 export async function unreadNotificationCount() {
-  await processDueReminders();
   const snapshot = await adminDb.collection("adminNotifications").where("read", "==", false).get();
   return snapshot.size;
 }
@@ -134,7 +129,6 @@ export async function markNotificationRead(notificationId: string) {
 }
 
 export async function markAllNotificationsRead() {
-  await processDueReminders();
   const snapshot = await adminDb.collection("adminNotifications").where("read", "==", false).get();
   const now = Date.now();
   await Promise.all(snapshot.docs.map((doc) => doc.ref.update({ read: true, readAt: now })));

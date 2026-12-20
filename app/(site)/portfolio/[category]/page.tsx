@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { FolioGallery } from "../../../components/folio-gallery";
@@ -20,7 +19,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
   if (!match) return { title: "Portfolio | Dusk & Dawn Events" };
 
   return {
-    title: `${match.label} | Dusk & Dawn Events`,
+    title: `${match.title} | Dusk & Dawn Events`,
     description: `${match.label} photographs by Dusk & Dawn Events.`,
   };
 }
@@ -42,29 +41,9 @@ async function CategoryView({ params }: CategoryPageProps) {
   return (
     <main className="inner-page folio-page">
       <header className="folio-category">
-        <Link className="folio-back" href="/portfolio">
-          Portfolio
-        </Link>
-        <h1>{match.label}</h1>
-        {match.photos.length === 0 ? <p>Photographs for this chapter will be added here.</p> : null}
+        <h1>{match.title}</h1>
       </header>
-
-      {match.photos.length > 0 ? <FolioGallery photos={match.photos} /> : null}
-
-      <nav className="story-links" aria-label="Continue">
-        <div>
-          <Link className="story-pill" href="/portfolio">
-            Portfolio
-          </Link>
-          <span>All categories</span>
-        </div>
-        <div>
-          <Link className="story-pill" href="/contact">
-            Contact us
-          </Link>
-          <span>Get in touch</span>
-        </div>
-      </nav>
+      {match.photos.length > 0 ? <FolioGallery photos={match.photos} /> : <p className="folio-empty">Photographs for this chapter will be added here.</p>}
     </main>
   );
 }

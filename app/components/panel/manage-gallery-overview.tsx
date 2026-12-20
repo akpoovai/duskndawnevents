@@ -44,5 +44,6 @@ export const MANAGE_GALLERY_TABS = [
   { id: "photos" as const, label: "Photos" },
   { id: "favourites" as const, label: "Favourites" },
   { id: "selections" as const, label: "Album Picks" },
+  { id: "finals" as const, label: "Final photographs" },
   { id: "settings" as const, label: "Limits" },
 ];

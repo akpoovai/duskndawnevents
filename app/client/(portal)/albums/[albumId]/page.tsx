@@ -8,6 +8,7 @@ import {
   ALBUM_PRODUCTION_STATUS_LABELS,
   ALBUM_REVIEW_STATUS_LABELS,
 } from "../../../../lib/panel-constants";
+import { ALBUM_PRODUCTION_STATUSES } from "../../../../lib/studio/constants";
 import { usePortalContext } from "../../../../components/panel/portal";
 
 type Album = {
@@ -34,7 +35,7 @@ export default function ClientAlbumReviewPage() {
     setPages(
       ((data.pages as AlbumViewerPage[]) ?? []).map((page) => ({
         ...page,
-        imageUrl: (page as { imageUrl?: string }).imageUrl ?? null,
+        hasImage: (page as { hasImage?: boolean }).hasImage === true,
       })),
     );
   }, [albumId, call]);
@@ -45,11 +46,16 @@ export default function ClientAlbumReviewPage() {
   }, [session, albumId, load]);
 
   async function pageAction(action: "approve" | "request_changes", pageId: string, comment = "") {
-    await call(`/api/client/albums/${albumId}`, {
-      method: "POST",
-      body: JSON.stringify({ action, pageId, comment }),
-    });
-    await load();
+    try {
+      await call(`/api/client/albums/${albumId}`, {
+        method: "POST",
+        body: JSON.stringify({ action, pageId, comment }),
+      });
+      setError("");
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Request failed.");
+    }
   }
 
   async function finalApproval() {
@@ -65,11 +71,19 @@ export default function ClientAlbumReviewPage() {
     }
   }
 
-  if (!album) return <div className="client-albums"><p className="client-albums-status">Opening album…</p></div>;
+  if (!album) {
+    return (
+      <div className="client-albums">
+        <p className={error ? "client-albums-alert" : "client-albums-status"} role={error ? "alert" : undefined}>
+          {error || "Opening album…"}
+        </p>
+      </div>
+    );
+  }
 
   const canFinalApprove = album.reviewStatus === "awaiting_final_approval";
 
-  const productionSteps = ["sent_for_printing", "printing", "ready", "delivered"] as const;
+  const productionSteps = ALBUM_PRODUCTION_STATUSES;
 
   return (
     <div className="client-albums">
@@ -97,6 +111,7 @@ export default function ClientAlbumReviewPage() {
       )}
 
       <AlbumViewer
+        albumId={albumId}
         pages={pages}
         mode="client"
         onApprove={(pageId) => pageAction("approve", pageId)}

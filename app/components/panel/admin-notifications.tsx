@@ -39,6 +39,7 @@ function BellIcon() {
 export function AdminNotificationBell() {
   const { call, session } = usePortalContext();
   const rootRef = useRef<HTMLDivElement>(null);
+  const loadedRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [items, setItems] = useState<NotificationRow[]>([]);
@@ -47,6 +48,7 @@ export function AdminNotificationBell() {
     const data = await call("/api/admin/notifications");
     setItems((data.items as NotificationRow[]) ?? []);
     setUnread(Number(data.unread ?? 0));
+    loadedRef.current = true;
   }, [call]);
 
   useEffect(() => {
@@ -84,7 +86,7 @@ export function AdminNotificationBell() {
         aria-haspopup="dialog"
         onClick={() => {
           setOpen((value) => !value);
-          if (!open) load().catch(() => undefined);
+          if (!open && !loadedRef.current) load().catch(() => undefined);
         }}
       >
         <BellIcon />

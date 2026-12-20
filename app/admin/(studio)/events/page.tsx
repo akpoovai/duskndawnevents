@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { usePortalContext } from "../../../components/panel/portal";
+import { displayedClientPhone } from "../../../lib/studio/view-state";
 
 type EventRow = { id: string; name: string; clientName: string; date: string; status: string; location: string };
 type ClientRow = { id: string; name: string; phone: string };
@@ -16,16 +17,13 @@ export default function EventsPage() {
   const [events, setEvents] = useState<EventRow[]>([]);
   const [clients, setClients] = useState<ClientRow[]>([]);
   const [selectedClientId, setSelectedClientId] = useState(presetClientId);
-  const [clientPhone, setClientPhone] = useState("");
+  const [phoneOverride, setPhoneOverride] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   const selectedClient = clients.find((client) => client.id === selectedClientId);
-
-  useEffect(() => {
-    setClientPhone(selectedClient?.phone ?? "");
-  }, [selectedClient]);
+  const clientPhone = displayedClientPhone(phoneOverride, selectedClient?.phone);
 
   async function load(search = query) {
     const [eventData, clientData] = await Promise.all([
@@ -100,7 +98,10 @@ export default function EventsPage() {
               name="clientId"
               required
               value={selectedClientId}
-              onChange={(event) => setSelectedClientId(event.target.value)}
+              onChange={(event) => {
+                setPhoneOverride(null);
+                setSelectedClientId(event.target.value);
+              }}
             >
               <option value="" disabled>Select client</option>
               {clients.map((client) => (
@@ -109,7 +110,7 @@ export default function EventsPage() {
             </select>
           </label>
           <label>Client phone
-            <input name="contactPhone" value={clientPhone} readOnly={Boolean(selectedClient?.phone)} onChange={(e) => setClientPhone(e.target.value)} />
+            <input name="contactPhone" value={clientPhone} readOnly={Boolean(selectedClient?.phone)} onChange={(e) => setPhoneOverride(e.target.value)} />
           </label>
           <label>Event name<input name="name" required placeholder="Poovai — Wedding" /></label>
           <label>Event date<input name="date" type="date" required /></label>

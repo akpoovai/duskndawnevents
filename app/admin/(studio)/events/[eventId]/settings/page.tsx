@@ -223,15 +223,29 @@ export default function EventSettingsPage() {
         <button type="button" className="panel-button-quiet" onClick={() => call(`/api/admin/events/${event.id}/archive`, { method: "POST", body: JSON.stringify({ archived: !event.archived }) }).then(() => load())}>
           {event.archived ? "Restore event" : "Archive event"}
         </button>
-        <button type="button" className="panel-button-quiet" onClick={() => setConfirmDelete(true)}>Delete event</button>
+        {session?.role === "owner" ? (
+          <button type="button" className="panel-button-quiet" onClick={() => setConfirmDelete(true)}>Delete event</button>
+        ) : null}
       </div>
       {message && <p className="panel-success">{message}</p>}
       {error && <p className="panel-error">{error}</p>}
-      {confirmDelete && (
+      {session?.role === "owner" && confirmDelete && (
         <div className="dialog">
           <div className="panel-card">
             <h2>Delete this event?</h2>
-            <button className="panel-button" onClick={async () => { await call(`/api/admin/events/${event.id}`, { method: "DELETE" }); router.push("/admin/events"); }}>Delete</button>
+            <button
+              className="panel-button"
+              onClick={() => {
+                void call(`/api/admin/events/${event.id}`, { method: "DELETE" })
+                  .then(() => router.push("/admin/events"))
+                  .catch((reason: unknown) => {
+                    setConfirmDelete(false);
+                    setError(reason instanceof Error ? reason.message : "The event could not be deleted.");
+                  });
+              }}
+            >
+              Delete
+            </button>
             <button className="panel-button-quiet" onClick={() => setConfirmDelete(false)}>Cancel</button>
           </div>
         </div>

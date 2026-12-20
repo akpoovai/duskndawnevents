@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { usePortalContext } from "../../../components/panel/portal";
+import { clientRecordClearPhrase } from "../../../lib/studio/client-record-clear";
 import "./archive.css";
 
 type RecordRow = {
@@ -46,6 +47,8 @@ export default function ClientRecordsPage() {
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [clearCount, setClearCount] = useState<number | null>(null);
+  const [typedConfirm, setTypedConfirm] = useState("");
   const [clearing, setClearing] = useState(false);
   const [formKey, setFormKey] = useState(0);
 
@@ -130,18 +133,28 @@ export default function ClientRecordsPage() {
           <button className="archive-search-button" type="submit">
             Search
           </button>
-          <button
-            className="archive-clear"
-            type="button"
-            disabled={loading || clearing || (records.length === 0 && !query.trim())}
-            onClick={() => {
-              setError("");
-              setNotice("");
-              setConfirmClear(true);
-            }}
-          >
-            Clear records
-          </button>
+          {session?.role === "owner" ? (
+            <button
+              className="archive-clear"
+              type="button"
+              disabled={loading || clearing || (records.length === 0 && !query.trim())}
+              onClick={() => {
+                setError("");
+                setNotice("");
+                setTypedConfirm("");
+                setClearCount(null);
+                setConfirmClear(true);
+                call("/api/admin/client-records?q=")
+                  .then((data) => setClearCount(Array.isArray(data) ? data.length : 0))
+                  .catch((reason) => {
+                    setConfirmClear(false);
+                    setError(reason instanceof Error ? reason.message : "Could not count client records.");
+                  });
+              }}
+            >
+              Clear every record
+            </button>
+          ) : null}
         </div>
       </form>
 
@@ -200,22 +213,42 @@ export default function ClientRecordsPage() {
       {confirmClear ? (
         <div className="dialog archive-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-records-title">
           <div className="panel-card">
-            <h2 id="clear-records-title">Clear client records?</h2>
-            <p>This removes every saved client record. Active clients, galleries, and photos stay as they are.</p>
+            <h2 id="clear-records-title">Clear every client record?</h2>
+            <p>
+              {clearCount === null
+                ? "Checking how many saved records will be removed."
+                : `This removes all ${clearCount} saved client record${clearCount === 1 ? "" : "s"}. It is not limited to one client or to the current search. Active clients, galleries, and photos stay as they are.`}
+            </p>
+            {clearCount !== null && clearCount > 0 ? (
+              <label className="archive-field">
+                Type {clientRecordClearPhrase(clearCount)} to confirm
+                <input
+                  value={typedConfirm}
+                  onChange={(event) => setTypedConfirm(event.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Confirmation"
+                />
+              </label>
+            ) : null}
             <div className="archive-dialog-actions">
               <button
                 className="archive-clear"
                 type="button"
-                disabled={clearing}
+                disabled={clearing || clearCount === null || clearCount < 1 || typedConfirm.trim() !== clientRecordClearPhrase(clearCount ?? 0)}
                 onClick={() => {
+                  if (clearCount === null) return;
+                  const confirm = clientRecordClearPhrase(clearCount);
                   setClearing(true);
                   setError("");
-                  call("/api/admin/client-records", { method: "DELETE" })
-                    .then(async () => {
+                  call("/api/admin/client-records", { method: "DELETE", body: JSON.stringify({ confirm }) })
+                    .then(async (result) => {
+                      const cleared = Number((result as { cleared?: unknown }).cleared ?? clearCount);
                       setQuery("");
                       setFormKey((value) => value + 1);
                       setConfirmClear(false);
-                      setNotice("Client records cleared.");
+                      setTypedConfirm("");
+                      setNotice(`Cleared ${cleared} client record${cleared === 1 ? "" : "s"}.`);
                       await load("");
                     })
                     .catch((reason) => {
@@ -225,7 +258,7 @@ export default function ClientRecordsPage() {
                     .finally(() => setClearing(false));
                 }}
               >
-                {clearing ? "Clearing…" : "Clear records"}
+                {clearing ? "Clearing…" : "Clear every record"}
               </button>
               <button className="archive-search-button" type="button" disabled={clearing} onClick={() => setConfirmClear(false)}>
                 Keep records

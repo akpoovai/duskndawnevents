@@ -4,7 +4,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
 import { adminDb } from "../firebase-admin";
-import { r2BucketName, r2Client } from "../r2";
+import { getR2BucketName, r2Client } from "../r2";
 import { ALBUM_STATUSES } from "./constants";
 import { logActivity } from "./activity";
 
@@ -52,7 +52,7 @@ export async function presignAlbumDesignUpload(eventId: string, filename: string
   const album = await getOrCreateAlbum(eventId);
   const ext = filename.split(".").pop()?.toLowerCase() || "pdf";
   const key = `events/${eventId}/albums/${album.id}-rev${album.revision + 1}.${ext}`;
-  const url = await getSignedUrl(r2Client, new PutObjectCommand({ Bucket: r2BucketName, Key: key, ContentType: contentType, ContentLength: size }), { expiresIn: 600 });
+  const url = await getSignedUrl(r2Client, new PutObjectCommand({ Bucket: getR2BucketName(), Key: key, ContentType: contentType, ContentLength: size }), { expiresIn: 600 });
   return { uploadUrl: url, key, albumId: album.id, revision: album.revision + 1 };
 }
 
@@ -93,5 +93,5 @@ export async function clientAlbumAction(eventId: string, clientId: string, actio
 }
 
 export async function albumDesignUrl(key: string) {
-  return getSignedUrl(r2Client, new GetObjectCommand({ Bucket: r2BucketName, Key: key, ResponseContentDisposition: "inline" }), { expiresIn: 600 });
+  return getSignedUrl(r2Client, new GetObjectCommand({ Bucket: getR2BucketName(), Key: key, ResponseContentDisposition: "inline" }), { expiresIn: 600 });
 }

@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GalleryBreadcrumbs } from "../../../components/panel/gallery-breadcrumbs";
 import { MediaGrid, type MediaRecord } from "../../../components/panel/media-grid";
 import { usePortalContext } from "../../../components/panel/portal";
+import { claimSingleSubmit, releaseSubmit, shouldStartGalleryLoad } from "../../../lib/studio/view-state";
 import { DeleteClientDialog } from "../../../components/panel/delete-client-dialog";
 import { Uploader } from "../../../components/panel/uploader";
 import "./gallery-create.css";
@@ -39,15 +40,20 @@ export default function CreateClientGalleryPage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const loadedEventId = useRef("");
+  const submitState = useRef({ pending: false });
 
   const loadGallery = useCallback(
     async (id: string) => {
       const detail = await call(`/api/admin/events/${id}`);
-      setClientName(String((detail.event as { clientName?: string }).clientName ?? clientName));
+      setClientName((current) => {
+        const incoming = (detail.event as { clientName?: string }).clientName;
+        return incoming == null ? current : String(incoming);
+      });
       setSubGalleries((detail.subGalleries as SubGallery[]) ?? []);
       setMedia((detail.media as MediaRecord[]) ?? []);
     },
-    [call, clientName],
+    [call],
   );
 
   useEffect(() => {
@@ -59,7 +65,8 @@ export default function CreateClientGalleryPage() {
   }, [session, call]);
 
   useEffect(() => {
-    if (!session || !eventId) return;
+    if (!session || !shouldStartGalleryLoad(loadedEventId.current, eventId)) return;
+    loadedEventId.current = eventId;
     loadGallery(eventId).catch((reason) => setError(reason.message));
   }, [session, eventId, loadGallery]);
 
@@ -107,6 +114,7 @@ export default function CreateClientGalleryPage() {
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) nextErrors.email = "Enter a valid email address.";
     setFieldErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
+    if (!claimSingleSubmit(submitState.current)) return;
 
     setBusy(true);
     setError("");
@@ -134,12 +142,13 @@ export default function CreateClientGalleryPage() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create the client.");
     } finally {
+      releaseSubmit(submitState.current);
       setBusy(false);
     }
   }
 
   async function attachExistingClient() {
-    if (!selectedExisting) return;
+    if (!selectedExisting || !claimSingleSubmit(submitState.current)) return;
     setBusy(true);
     setError("");
     try {
@@ -158,6 +167,7 @@ export default function CreateClientGalleryPage() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not open the client gallery.");
     } finally {
+      releaseSubmit(submitState.current);
       setBusy(false);
     }
   }
@@ -214,10 +224,14 @@ export default function CreateClientGalleryPage() {
             await call(`/api/admin/events/${eventId}/media/${assetId}`, { method: "PATCH", body: JSON.stringify({ subGalleryId }) });
             await loadGallery(eventId);
           }}
-          onDelete={async (assetId) => {
-            await call(`/api/admin/events/${eventId}/media/${assetId}`, { method: "DELETE" });
-            await loadGallery(eventId);
-          }}
+          onDelete={
+            session?.role === "owner"
+              ? async (assetId) => {
+                  await call(`/api/admin/events/${eventId}/media/${assetId}`, { method: "DELETE" });
+                  await loadGallery(eventId);
+                }
+              : undefined
+          }
         />
       </div>
     );
@@ -361,7 +375,7 @@ export default function CreateClientGalleryPage() {
               <p className="gallery-create-kicker">{clientName}</p>
               <h2>Event folders</h2>
             </div>
-            {clientId && (
+            {session?.role === "owner" && clientId && (
               <button type="button" className="panel-button-quiet panel-button--danger" onClick={() => setDeleteOpen(true)}>
                 Delete client
               </button>
@@ -424,7 +438,7 @@ export default function CreateClientGalleryPage() {
         </section>
       )}
 
-      {deleteOpen && clientId && (
+      {session?.role === "owner" && deleteOpen && clientId && (
         <DeleteClientDialog
           clientName={clientName}
           onCancel={() => setDeleteOpen(false)}

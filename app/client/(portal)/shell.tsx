@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { clearClientSignedOut, clientSignedOut, markClientSignedOut } from "../client-history";
 import { ClientNotificationBell } from "../../components/panel/client-notifications";
 import { PortalProvider, usePortalContext } from "../../components/panel/portal";
+import { SESSION_REVOCATION_FAILED } from "../../lib/session-revocation";
 
 function leaveProtectedClientPage() {
   if (window.location.pathname === "/client/login") return;
@@ -17,6 +18,7 @@ function Frame({ children }: { children: React.ReactNode }) {
   const portal = usePortalContext();
   const pathname = usePathname();
   const [leaving, setLeaving] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
 
   useEffect(() => {
     if (clientSignedOut() || (portal.ready && !portal.session)) leaveProtectedClientPage();
@@ -33,12 +35,16 @@ function Frame({ children }: { children: React.ReactNode }) {
   async function logOut() {
     if (leaving) return;
     setLeaving(true);
+    setLogoutError("");
     markClientSignedOut();
     try {
       await portal.logout();
       window.location.replace("/client/login");
-    } catch {
+    } catch (reason) {
       clearClientSignedOut();
+      setLogoutError(
+        reason instanceof Error && reason.message === SESSION_REVOCATION_FAILED ? reason.message : SESSION_REVOCATION_FAILED,
+      );
       setLeaving(false);
     }
   }
@@ -74,7 +80,10 @@ function Frame({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </header>
-      <main className="panel-main">{children}</main>
+      <main className="panel-main">
+        {logoutError ? <p className="panel-error" role="alert">{logoutError}</p> : null}
+        {children}
+      </main>
     </div>
   );
 }

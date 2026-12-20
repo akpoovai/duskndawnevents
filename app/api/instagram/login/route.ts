@@ -1,24 +1,24 @@
 import { cookies } from "next/headers";
+import { platformErrorResponse } from "../../../lib/platform";
+import { requireStaffSession } from "../../../lib/studio/session";
 import { authorizationUrl, createOAuthState, oauthConfigStatus } from "../../../lib/instagram";
 
-export async function GET() {
-  const config = oauthConfigStatus();
-  const missing = [
-    config.appId ? "" : "INSTAGRAM_APP_ID",
-    config.appSecret ? "" : "INSTAGRAM_APP_SECRET",
-    config.redirectUri ? "" : "INSTAGRAM_REDIRECT_URI",
-  ].filter(Boolean);
+const STATE_COOKIE = "ig_oauth_state";
 
-  if (missing.length > 0) {
-    return new Response(
-      `Instagram login is not configured. Add ${missing.join(", ")} in .env.local, then open this page again.`,
-      { status: 503, headers: { "content-type": "text/plain; charset=utf-8" } },
+async function beginConnection(request: Request) {
+  await requireStaffSession(request);
+
+  const config = oauthConfigStatus();
+  if (!config.appId || !config.appSecret || !config.redirectUri) {
+    return Response.json(
+      { error: "Instagram login is not configured on the server." },
+      { status: 503, headers: { "cache-control": "no-store" } },
     );
   }
 
   const state = createOAuthState();
   const cookieStore = await cookies();
-  cookieStore.set("ig_oauth_state", state, {
+  cookieStore.set(STATE_COOKIE, state, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -26,5 +26,25 @@ export async function GET() {
     maxAge: 60 * 10,
   });
 
-  return Response.redirect(authorizationUrl(state));
+  return authorizationUrl(state).toString();
+}
+
+export async function GET(request: Request) {
+  try {
+    const url = await beginConnection(request);
+    if (url instanceof Response) return url;
+    return Response.redirect(url);
+  } catch (error) {
+    return platformErrorResponse(error);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const url = await beginConnection(request);
+    if (url instanceof Response) return url;
+    return Response.json({ url }, { headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    return platformErrorResponse(error);
+  }
 }

@@ -21,14 +21,17 @@ export type Photo = {
 
 export type HeroSlide = Photo & {
   position: string;
+  positionMobile?: string;
 };
 
 export const logo = {
-  src: "/images/l/white%20logo.png",
+  src: "/images/l/logo-1920.png",
+  width: 1920,
+  height: 1280,
   alt: "Dusk & Dawn Events",
-  monogram: "SA",
-  name: "Santa Antonio",
-  sub: "Photography",
+  monogram: "DD",
+  name: "Dusk & Dawn",
+  sub: "Events",
 };
 
 export const hero = {
@@ -40,9 +43,10 @@ export const hero = {
 
 export const slides: HeroSlide[] = [
   {
-    src: "/images/client-hero/Hero-1.jpg",
-    alt: "Bride in a blue silk sari beside carved stone pillars, with the groom in an orange shirt and white veshti",
-    position: "center 42%",
+    src: "/images/client-hero/hero-couple-beach.webp",
+    alt: "Bride and groom holding hands on a misty beach",
+    position: "58% 42%",
+    positionMobile: "64% 40%",
   },
   {
     src: "/images/client-hero/Hero-2.jpg",
@@ -53,6 +57,7 @@ export const slides: HeroSlide[] = [
     src: "/images/client-hero/Hero-3.jpg",
     alt: "Bride in a white sari and veil seated beside the groom in a black suit",
     position: "center 40%",
+    positionMobile: "60% 40%",
   },
   {
     src: "/images/client-hero/Hero-4.jpg",
@@ -73,21 +78,145 @@ export type PortfolioPhoto = Photo & {
 export const portfolioCategories: Array<{
   label: string;
   slug: string;
+  title: string;
   photos: PortfolioPhoto[];
 }> = [
-  { label: "Pre / Post Wedding", slug: "pre-post-wedding", photos: [] },
-  { label: "Wedding", slug: "wedding", photos: [] },
-  { label: "Bride", slug: "bride", photos: [] },
-  { label: "Groom", slug: "groom", photos: [] },
-  { label: "Couple", slug: "couple", photos: [] },
+  {
+    label: "Pre / Post Wedding",
+    slug: "pre-post-wedding",
+    title: "Before the Forever",
+    photos: [
+      {
+        src: "/images/selected works img/DusknDawn-4020.jpg",
+        alt: "Couple embracing on a tree-lined road",
+        width: 6223,
+        height: 4149,
+      },
+      {
+        src: "/images/selected works img/z5 (1).jpg",
+        alt: "Couple walking out of a glass house toward a mountain pond",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/Whydnd img/Whydnd1.jpg",
+        alt: "Couple reading together in a white hammock",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/selected works img/DND08418.jpg",
+        alt: "Couple holding hands on a misty beach",
+        width: 4205,
+        height: 6308,
+      },
+      {
+        src: "/images/Whydnd img/Whydnd2.jpg",
+        alt: "Couple sitting together on a misty beach",
+        width: 4672,
+        height: 7008,
+      },
+    ],
+  },
+  {
+    label: "Wedding",
+    slug: "wedding",
+    title: "The Wedding Collection",
+    photos: [
+      {
+        src: "/images/selected works img/44.jpg",
+        alt: "Bride and groom in wedding garlands, foreheads touching under warm lights",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/selected works img/22.jpg",
+        alt: "Couple in wedding garlands under an arch of warm lights",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/selected works img/DusknDawn-1222.jpg",
+        alt: "Bride and groom standing together in a church aisle",
+        width: 5304,
+        height: 7952,
+      },
+      {
+        src: "/images/selected works img/1 (1).jpg",
+        alt: "Couple seated on a stone wall beneath a temple tower",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/selected works img/1 6.JPG",
+        alt: "Couple standing together in front of a temple mandapam",
+        width: 3375,
+        height: 4219,
+      },
+      {
+        src: "/images/selected works img/DusknDawn-1227.jpg",
+        alt: "Bride and groom facing each other in a dark doorway",
+        width: 4944,
+        height: 7416,
+      },
+    ],
+  },
+  {
+    label: "Bride",
+    slug: "bride",
+    title: "Her Moments",
+    photos: [
+      {
+        src: "/images/selected works img/a1.jpg",
+        alt: "Bride in a gold saree and temple jewelry",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/selected works img/04 2.JPG",
+        alt: "Bride in a green and purple saree, shown in two stacked portraits",
+        width: 3375,
+        height: 4219,
+      },
+    ],
+  },
+  {
+    label: "Groom",
+    slug: "groom",
+    title: "His Story",
+    photos: [
+      {
+        src: "/images/selected works img/6 2.JPG",
+        alt: "Groom fastening an anklet during a temple ceremony",
+        width: 3375,
+        height: 4219,
+      },
+    ],
+  },
+  {
+    label: "Couple",
+    slug: "couple",
+    title: "Together, Always",
+    photos: [
+      {
+        src: "/images/selected works img/8 copy.jpg",
+        alt: "Couple in a blue saree and white veshti standing among flowering shrubs",
+        width: 5625,
+        height: 7030,
+      },
+      {
+        src: "/images/selected works img/2 6.JPG",
+        alt: "Bride and groom in a close portrait beneath reception lights",
+        width: 3375,
+        height: 4219,
+      },
+    ],
+  },
 ];
 
 export const navLeft: NavItem[] = [
   { label: "Home", href: "/" },
   { label: "About", href: "/about" },
-];
-
-export const navRight: NavItem[] = [
   {
     label: "Portfolio",
     href: "/portfolio",
@@ -96,28 +225,21 @@ export const navRight: NavItem[] = [
       href: `/portfolio/${category.slug}`,
     })),
   },
+];
+
+export const navRight: NavItem[] = [
   { label: "Packages & Services", href: "/packages-and-services" },
   { label: "Contact", href: "/contact" },
 ];
 
-/**
- * Official business number, digits only, no plus sign.
- * Example: "919876543210". Leave this empty until the number is supplied.
- * Phone and WhatsApp links are both built from this value.
- */
-const phoneE164 = "";
+/** Official business number, digits only, no plus sign. */
+const phoneE164 = "919344131116";
 
-const phoneLinks = phoneE164
-  ? {
-      phoneDisplay: `+${phoneE164}`,
-      phoneHref: `tel:+${phoneE164}`,
-      whatsappHref: `https://wa.me/${phoneE164}`,
-    }
-  : {
-      phoneDisplay: "+00 000 000 0000",
-      phoneHref: "tel:+10000000000",
-      whatsappHref: "https://wa.me/10000000000",
-    };
+const phoneLinks = {
+  phoneDisplay: "+91 93441 31116",
+  phoneHref: "tel:+919344131116",
+  whatsappHref: "https://wa.me/919344131116",
+};
 
 export const contact = {
   phoneE164,
@@ -128,9 +250,20 @@ export const contact = {
   facebookHref: "",
   /** Leave empty to hide the footer icon. Do not guess a channel. */
   youtubeChannelHref: "",
-  emailDisplay: "hello@santaantonio.photo",
-  emailHref: "mailto:hello@santaantonio.photo",
+  gmailDisplay: "duskndawnevents@gmail.com",
+  gmailHref: "mailto:duskndawnevents@gmail.com",
+  studioAddressLines: [
+    "51, South St,",
+    "Vellai Kottai,",
+    "Aruppukkottai,",
+    "Tamil Nadu 626101",
+  ],
+  studioAddressQuery: "51, South St, Vellai Kottai, Aruppukkottai, Tamil Nadu 626101",
+  businessHours: ["10:00 AM to 8:00 PM"],
 };
+
+export const studioMapEmbedSrc = `https://www.google.com/maps?q=${encodeURIComponent(contact.studioAddressQuery)}&z=16&output=embed`;
+export const studioMapHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(contact.studioAddressQuery)}`;
 
 /** Details for the privacy page. Leave a field empty until it is known. */
 export const businessDetails = {
@@ -170,90 +303,173 @@ export type SelectedWorkFrame = {
   src?: string;
   alt?: string;
   position?: string;
+  width?: number;
+  height?: number;
 };
-
-const landscape = (): SelectedWorkFrame => ({ orientation: "landscape" });
-const portrait = (): SelectedWorkFrame => ({ orientation: "portrait" });
 
 export const selectedWorks: SelectedWorkFrame[] = [
   {
     orientation: "portrait",
     src: "/images/selected works img/a1.jpg",
     alt: "Bride in a gold saree and temple jewelry",
+    width: 5625,
+    height: 7030,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/44.jpg",
     alt: "Bride and groom in wedding garlands, foreheads touching under warm lights",
+    width: 5625,
+    height: 7030,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/DusknDawn-1222.jpg",
     alt: "Bride and groom standing together in a church aisle",
+    width: 5304,
+    height: 7952,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/8 copy.jpg",
     alt: "Couple in a blue saree and white veshti standing among flowering shrubs",
+    width: 5625,
+    height: 7030,
   },
   {
     orientation: "landscape",
     src: "/images/selected works img/DusknDawn-4020.jpg",
     alt: "Couple embracing on a tree-lined road",
+    width: 6223,
+    height: 4149,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/z5 (1).jpg",
     alt: "Couple walking out of a glass house toward a mountain pond",
+    width: 5625,
+    height: 7030,
   },
-  landscape(),
-  landscape(),
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-01.webp.jpg",
+    alt: "Bride holding a bouquet beside the groom in a dark garden",
+    position: "center center",
+    width: 7952,
+    height: 5304,
+  },
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-02.webp.jpg",
+    alt: "Bride in a purple sari standing with the groom beside a tree-lined road",
+    position: "62% center",
+    width: 6000,
+    height: 4000,
+  },
   {
     orientation: "portrait",
     src: "/images/selected works img/04 2.JPG",
     alt: "Bride in a green and purple saree, shown in two stacked portraits",
+    width: 3375,
+    height: 4219,
   },
-  landscape(),
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-03.webp.jpg",
+    alt: "Couple standing together beneath hanging red flowers and name boards",
+    position: "center center",
+    width: 6000,
+    height: 4000,
+  },
   {
     orientation: "portrait",
     src: "/images/selected works img/22.jpg",
     alt: "Couple in wedding garlands under an arch of warm lights",
+    width: 5625,
+    height: 7030,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/DND08418.jpg",
     alt: "Couple holding hands on a misty beach",
+    width: 4205,
+    height: 6308,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/1 (1).jpg",
     alt: "Couple seated on a stone wall beneath a temple tower",
+    width: 5625,
+    height: 7030,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/6 2.JPG",
     alt: "Groom fastening an anklet during a temple ceremony",
+    width: 3375,
+    height: 4219,
   },
-  landscape(),
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-04.webp.jpg",
+    alt: "Bride and groom facing each other in front of a stone church arch",
+    position: "center center",
+    width: 6000,
+    height: 4000,
+  },
   {
     orientation: "portrait",
     src: "/images/selected works img/1 6.JPG",
     alt: "Couple standing together in front of a temple mandapam",
+    width: 3375,
+    height: 4219,
   },
-  landscape(),
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-05.webp.jpg",
+    alt: "Groom in a navy suit and bride in a red sari standing on a misty beach",
+    position: "center center",
+    width: 7008,
+    height: 4672,
+  },
   {
     orientation: "portrait",
     src: "/images/selected works img/DusknDawn-1227.jpg",
     alt: "Bride and groom facing each other in a dark doorway",
+    width: 4944,
+    height: 7416,
   },
   {
     orientation: "portrait",
     src: "/images/selected works img/2 6.JPG",
     alt: "Bride and groom in a close portrait beneath reception lights",
+    width: 3375,
+    height: 4219,
   },
-  landscape(),
-  landscape(),
-  landscape(),
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-06.webp.jpg",
+    alt: "Bride smiling from a car window toward the groom",
+    position: "38% center",
+    width: 7008,
+    height: 4672,
+  },
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-07.webp.jpg",
+    alt: "Bride and groom embracing as guests throw flower petals",
+    position: "center 42%",
+    width: 7952,
+    height: 5304,
+  },
+  {
+    orientation: "landscape",
+    src: "/images/selected works img/gallery-08.webp.jpg",
+    alt: "Couple holding white roses together on a beach",
+    position: "center center",
+    width: 7008,
+    height: 4672,
+  },
 ];
 
 /** Illustrative copy for the layout. Replace `quotes` when real customer feedback is available. */
@@ -306,8 +522,16 @@ export const connect = {
 
 export const footer = {
   instagramLabel: "Follow US on instagram",
+  instagramHeading: "Follow Our Journey",
+  instagramDescription:
+    "Discover the beautiful stories, genuine emotions and unforgettable moments we capture. Follow us on Instagram for more.",
   copyright: "Dusk & Dawn Events",
-  privacy: { label: "Privacy Policy", href: "/privacy-policy" } satisfies NavLink,
+  policies: [
+    { label: "Privacy Policy", href: "/privacy-policy" },
+    { label: "Terms & Conditions", href: "/terms-and-conditions" },
+    { label: "Cancellation & Refund Policy", href: "/cancellation-refund-policy" },
+    { label: "Client Consent", href: "/client-consent" },
+  ] satisfies NavLink[],
   /**
    * Local wedding photographs for the footer gallery.
    * Shown when Instagram is not connected, and used to fill any empty slots.

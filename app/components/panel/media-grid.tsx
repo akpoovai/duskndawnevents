@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { measureThumbnailCssWidth, thumbnailPixelWidth } from "../../lib/gallery-thumbnail";
+import { lightboxPixelWidth } from "../../lib/lightbox-preview";
+import { usePortalContext } from "./portal";
 
 export type MediaRecord = {
   assetId: string;
@@ -11,6 +14,8 @@ export type MediaRecord = {
   selected?: boolean;
   favourite?: boolean;
   downloaded?: boolean;
+  downloadable?: boolean;
+  finalState?: "current" | "needs_review";
 };
 
 type Call = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
@@ -27,6 +32,7 @@ export function MediaGrid({
   onDelete,
   onReplace,
   onMove,
+  onFinal,
   subGalleries,
 }: {
   items: MediaRecord[];
@@ -40,33 +46,191 @@ export function MediaGrid({
   onDelete?: (assetId: string) => Promise<void>;
   onReplace?: (assetId: string) => void;
   onMove?: (assetId: string, subGalleryId: string) => Promise<void>;
+  onFinal?: (assetId: string, include: boolean) => Promise<void>;
   subGalleries?: { id: string; name: string }[];
 }) {
+  const { user } = usePortalContext();
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const urlsRef = useRef<Record<string, string>>({});
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [urlErrors, setUrlErrors] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<number | null>(null);
+  const [lightbox, setLightbox] = useState<{ assetId: string; src: string } | null>(null);
+  const [playback, setPlayback] = useState<{ assetId: string; src: string; error: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [visible, setVisible] = useState(24);
   const [pendingDelete, setPendingDelete] = useState<MediaRecord | null>(null);
   const shown = items.slice(0, visible);
-  const pageKey = shown.map((item) => item.assetId).join("|");
+  const pageKey = shown.map((item) => `${item.assetId}:${item.contentType}`).join("|");
+
+  const originalUrl = useCallback(
+    async (assetId: string) => {
+      const data = await call(`/api/media/${assetId}`);
+      return String(data.url);
+    },
+    [call],
+  );
+
+  const previewBlob = useCallback(
+    async (assetId: string, width: number) => {
+      if (!user) throw new Error("Sign in required.");
+      const token = await user.getIdToken();
+      const response = await fetch(`/api/media/${assetId}?preview=1&w=${width}`, {
+        headers: { authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("preview");
+      const type = response.headers.get("content-type") ?? "";
+      if (!type.startsWith("image/")) throw new Error("preview");
+      return response.blob();
+    },
+    [user],
+  );
+
+  const posterBlob = useCallback(
+    async (assetId: string, width: number) => {
+      if (!user) throw new Error("Sign in required.");
+      const token = await user.getIdToken();
+      const response = await fetch(`/api/media/${assetId}?poster=1&w=${width}`, {
+        headers: { authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("The video thumbnail could not be opened.");
+      const type = response.headers.get("content-type") ?? "";
+      if (!type.startsWith("image/")) throw new Error("The video thumbnail could not be opened.");
+      return response.blob();
+    },
+    [user],
+  );
+
+  const previewBatch = useCallback(
+    async (assetIds: string[], width: number) => {
+      if (!user) throw new Error("Sign in required.");
+      const token = await user.getIdToken();
+      const response = await fetch("/api/media/previews", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ assetIds, width }),
+      });
+      if (!response.ok) throw new Error("preview");
+      return (await response.json()) as {
+        items?: { assetId: string; contentType?: string; preview?: string; error?: string }[];
+      };
+    },
+    [user],
+  );
 
   useEffect(() => {
     let cancelled = false;
-    const page = pageKey ? pageKey.split("|") : [];
-    Promise.all(
-      page.map(async (assetId) => {
-        const data = await call(`/api/media/${assetId}`);
-        return [assetId, String(data.url)] as const;
-      }),
-    )
-      .then((entries) => {
-        if (!cancelled) setUrls((current) => ({ ...current, ...Object.fromEntries(entries) }));
-      })
-      .catch(() => undefined);
+    const page = pageKey
+      ? pageKey.split("|").map((entry) => {
+          const split = entry.indexOf(":");
+          return { assetId: entry.slice(0, split), contentType: entry.slice(split + 1) };
+        })
+      : [];
+    const missing = page.filter((item) => !urlsRef.current[item.assetId]);
+    if (missing.length === 0) return;
+    const width = thumbnailPixelWidth(measureThumbnailCssWidth(gridRef.current), window.devicePixelRatio);
+
+    async function loadMissing() {
+      const entries: (readonly [string, string, string])[] = [];
+      const images = missing.filter((item) => !item.contentType.startsWith("video/"));
+      const batched = new Map<string, string>();
+      if (images.length > 0) {
+        try {
+          for (let index = 0; index < images.length; index += 24) {
+            const chunk = images.slice(index, index + 24).map((item) => item.assetId);
+            const payload = await previewBatch(chunk, width);
+            for (const item of payload.items ?? []) {
+              if (!item.preview || !item.contentType?.startsWith("image/")) continue;
+              const binary = atob(item.preview);
+              const bytes = new Uint8Array(binary.length);
+              for (let offset = 0; offset < binary.length; offset += 1) bytes[offset] = binary.charCodeAt(offset);
+              batched.set(item.assetId, URL.createObjectURL(new Blob([bytes], { type: item.contentType })));
+            }
+          }
+        } catch {
+          for (const url of batched.values()) URL.revokeObjectURL(url);
+          batched.clear();
+        }
+      }
+      for (const item of missing) {
+        try {
+          if (item.contentType.startsWith("video/")) {
+            const blob = await posterBlob(item.assetId, width);
+            entries.push([item.assetId, URL.createObjectURL(blob), ""]);
+            continue;
+          }
+          const batchedUrl = batched.get(item.assetId);
+          if (batchedUrl) {
+            entries.push([item.assetId, batchedUrl, ""]);
+            continue;
+          }
+          const blob = await previewBlob(item.assetId, width);
+          entries.push([item.assetId, URL.createObjectURL(blob), ""]);
+        } catch (error) {
+          if (!item.contentType.startsWith("video/")) {
+            try {
+              entries.push([item.assetId, await originalUrl(item.assetId), ""]);
+            } catch (fallbackError) {
+              const message =
+                fallbackError instanceof Error && fallbackError.message ? fallbackError.message : "The photo could not be opened.";
+              entries.push([item.assetId, "", message]);
+            }
+            continue;
+          }
+          const message = error instanceof Error && error.message ? error.message : "The video thumbnail could not be opened.";
+          entries.push([item.assetId, "", message]);
+        }
+      }
+      for (const url of batched.values()) {
+        if (!entries.some((entry) => entry[1] === url)) URL.revokeObjectURL(url);
+      }
+      return entries;
+    }
+
+    loadMissing().then((entries) => {
+      if (cancelled) {
+        for (const [, url] of entries) {
+          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+        }
+        return;
+      }
+      setUrls((current) => {
+        for (const [assetId, url] of Object.entries(current)) {
+          if (url.startsWith("blob:") && entries.some((entry) => entry[0] === assetId && entry[1] !== url)) {
+            URL.revokeObjectURL(url);
+          }
+        }
+        const next = {
+          ...current,
+          ...Object.fromEntries(entries.filter((entry) => entry[1]).map(([assetId, url]) => [assetId, url])),
+        };
+        urlsRef.current = next;
+        return next;
+      });
+      setUrlErrors((current) => ({
+        ...current,
+        ...Object.fromEntries(entries.filter((entry) => entry[2]).map(([assetId, , message]) => [assetId, message])),
+      }));
+    });
     return () => {
       cancelled = true;
     };
-  }, [pageKey, call]);
+  }, [pageKey, originalUrl, previewBlob, posterBlob, previewBatch]);
+
+  useEffect(() => {
+    urlsRef.current = urls;
+  }, [urls]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of Object.values(urlsRef.current)) {
+        if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+      }
+    };
+  }, []);
 
   async function download(assetId: string) {
     const data = await call(`/api/media/${assetId}?download=1`);
@@ -74,15 +238,85 @@ export function MediaGrid({
   }
 
   const current = open === null ? null : shown[open];
+  const lightboxSrc = current && lightbox?.assetId === current.assetId ? lightbox.src : "";
+
+  useEffect(() => {
+    if (!current || current.contentType.startsWith("video/") || !user) return;
+    let cancelled = false;
+    const assetId = current.assetId;
+    const width = lightboxPixelWidth(window.innerWidth, window.innerHeight, window.devicePixelRatio);
+    previewBlob(assetId, width)
+      .then((blob) => {
+        if (cancelled) return;
+        setLightbox({ assetId, src: URL.createObjectURL(blob) });
+      })
+      .catch(() => {
+        originalUrl(assetId)
+          .then((url) => {
+            if (!cancelled) setLightbox({ assetId, src: url });
+          })
+          .catch(() => {
+            if (!cancelled) setLightbox({ assetId, src: urls[assetId] ?? "" });
+          });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [current, originalUrl, previewBlob, urls, user]);
+
+  useEffect(() => {
+    if (!current || !current.contentType.startsWith("video/")) return;
+    let cancelled = false;
+    const assetId = current.assetId;
+    originalUrl(assetId)
+      .then((src) => {
+        if (!cancelled) setPlayback({ assetId, src, error: "" });
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setPlayback({
+            assetId,
+            src: "",
+            error: error instanceof Error && error.message ? error.message : "The video could not be opened.",
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [current, originalUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (lightbox?.src.startsWith("blob:")) URL.revokeObjectURL(lightbox.src);
+    };
+  }, [lightbox]);
 
   return (
     <>
-      <div className="photo-grid">
+      <div className="photo-grid" ref={gridRef}>
         {shown.map((item, index) => (
           <article className={`photo-card${compactIcons ? " photo-card--icons" : ""}`} key={item.assetId}>
             <button onClick={() => setOpen(index)} aria-label={`Open ${item.filename}`}>
               {urls[item.assetId] ? (
-                item.contentType.startsWith("video/") ? <video src={urls[item.assetId]} muted /> : <img src={urls[item.assetId]} alt={item.filename} />
+                <img
+                  src={urls[item.assetId]}
+                  alt={item.filename}
+                  onError={() => {
+                    if (item.contentType.startsWith("video/") || !urls[item.assetId]?.startsWith("blob:")) return;
+                    originalUrl(item.assetId)
+                      .then((url) => {
+                        setUrls((current) => {
+                          const previous = current[item.assetId];
+                          if (previous?.startsWith("blob:")) URL.revokeObjectURL(previous);
+                          return { ...current, [item.assetId]: url };
+                        });
+                      })
+                      .catch(() => undefined);
+                  }}
+                />
+              ) : urlErrors[item.assetId] ? (
+                <span className="panel-error">{urlErrors[item.assetId]}</span>
               ) : (
                 <span className="panel-status">Loading</span>
               )}
@@ -125,7 +359,7 @@ export function MediaGrid({
                     ✓
                   </button>
                 )}
-                {downloads && (
+                {downloads && item.downloadable !== false && (
                   <button
                     type="button"
                     className="photo-icon photo-icon--download"
@@ -145,6 +379,21 @@ export function MediaGrid({
                     onClick={() => onReplace(item.assetId)}
                   >
                     ↻
+                  </button>
+                )}
+                {onFinal && item.contentType.startsWith("image/") && (
+                  <button
+                    type="button"
+                    className={`photo-icon${item.finalState === "current" ? " is-on" : ""}`}
+                    disabled={busy === item.assetId}
+                    title={item.finalState === "current" ? "Remove from final photographs" : "Include in final photographs"}
+                    aria-label={item.finalState === "current" ? "Remove from final photographs" : "Include in final photographs"}
+                    onClick={async () => {
+                      setBusy(item.assetId);
+                      await onFinal(item.assetId, item.finalState !== "current").finally(() => setBusy(""));
+                    }}
+                  >
+                    {item.finalState === "current" ? "−" : "+"}
                   </button>
                 )}
                 {onDelete && (
@@ -202,7 +451,7 @@ export function MediaGrid({
                       ))}
                     </select>
                   )}
-                  {downloads && (
+                  {downloads && item.downloadable !== false && (
                     <button className="panel-button-quiet" onClick={() => download(item.assetId)}>
                       Download
                     </button>
@@ -212,6 +461,19 @@ export function MediaGrid({
                       Replace
                     </button>
                   )}
+                  {onFinal && item.contentType.startsWith("image/") && (
+                    <button
+                      className="panel-button-quiet"
+                      disabled={busy === item.assetId}
+                      onClick={async () => {
+                        setBusy(item.assetId);
+                        await onFinal(item.assetId, item.finalState !== "current").finally(() => setBusy(""));
+                      }}
+                    >
+                      {item.finalState === "current" ? "Remove from final photographs" : "Include in final photographs"}
+                    </button>
+                  )}
+                  {item.finalState === "needs_review" && <span className="panel-kicker">Needs review</span>}
                   {onDelete && (
                     <button className="panel-button-quiet" onClick={() => setPendingDelete(item)}>
                       Delete
@@ -229,9 +491,18 @@ export function MediaGrid({
             ‹
           </button>
           {current.contentType.startsWith("video/") ? (
-            <video src={urls[current.assetId]} controls autoPlay />
+            playback?.assetId === current.assetId && playback.src ? (
+              <video src={playback.src} poster={urls[current.assetId]} controls autoPlay />
+            ) : (
+              <span className={playback?.assetId === current.assetId && playback.error ? "panel-error" : "panel-status"}>
+                {playback?.assetId === current.assetId && playback.error ? playback.error : "Loading"}
+              </span>
+            )
+          ) : lightboxSrc ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={lightboxSrc} alt={current.filename} />
           ) : (
-            <img src={urls[current.assetId]} alt={current.filename} />
+            <span className="panel-status">Loading</span>
           )}
           <button
             onClick={() => setOpen((index) => (index === null || index + 1 >= shown.length ? 0 : index + 1))}
@@ -250,9 +521,9 @@ export function MediaGrid({
         </button>
       )}
       {pendingDelete && (
-        <div className="dialog">
+        <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="delete-file-title">
           <div className="panel-card">
-            <h2>Delete this file?</h2>
+            <h2 id="delete-file-title">Delete this file?</h2>
             <p>{pendingDelete.filename} will be removed from the gallery.</p>
             {pendingDelete.selected && (
               <p className="panel-kicker">This photo is in the client&apos;s album selection. Deleting removes that selection.</p>
@@ -260,12 +531,15 @@ export function MediaGrid({
             {pendingDelete.favourite && (
               <p className="panel-kicker">This photo is favourited by the client. Deleting removes the favourite.</p>
             )}
+            {pendingDelete.finalState && (
+              <p className="panel-kicker">This photo is in the final photographs. Deleting removes that reference after the file is removed.</p>
+            )}
             <button
               className="panel-button"
-              onClick={async () => {
+              onClick={() => {
                 const assetId = pendingDelete.assetId;
                 setPendingDelete(null);
-                await onDelete?.(assetId);
+                void onDelete?.(assetId)?.catch(() => undefined);
               }}
             >
               Delete file

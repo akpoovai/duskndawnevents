@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { GalleryLockedScreen } from "../../../../components/panel/gallery-locked-screen";
 import { ClientDownloadPermissionBar } from "../../../../components/panel/download-permission-status";
@@ -64,6 +64,34 @@ export default function ClientGalleryPage() {
   const [confirmText, setConfirmText] = useState("");
   const [downloadStatus, setDownloadStatus] = useState("none");
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const openedFromFirstResponse = useRef(false);
+
+  const applyGallery = useCallback((data: Gallery, folderId: string) => {
+    const media = folderId
+      ? data.media.filter((item) => (item.subGalleryId ?? "main") === folderId)
+      : data.media;
+    setGallery({ ...data, media });
+    setLocked(false);
+    setDownloadStatus(String((data as Gallery & { downloadPermissionStatus?: string }).downloadPermissionStatus ?? "none"));
+  }, []);
+
+  const showLockedGallery = useCallback(async () => {
+    setLocked(true);
+    setGallery(null);
+    const home = await call("/api/client/home");
+    const row = ((home as { galleries?: { id: string; name: string; selectionCompletedAt?: number }[] }).galleries ?? []).find(
+      (item) => item.id === params.eventId,
+    );
+    setLockedMeta({
+      name: row?.name ?? "",
+      completedAt: row?.selectionCompletedAt ?? null,
+    });
+  }, [call, params.eventId]);
+
+  const loadAlbum = useCallback(async () => {
+    const albumData = await call(`/api/client/events/${params.eventId}/album`);
+    setDesignUrl(albumData.designUrl ? String(albumData.designUrl) : null);
+  }, [call, params.eventId]);
 
   const load = useCallback(async () => {
     const query = subGalleryId ? `?subGalleryId=${encodeURIComponent(subGalleryId)}` : "";
@@ -75,39 +103,49 @@ export default function ClientGalleryPage() {
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : "";
       if (msg.toLowerCase().includes("locked")) {
-        setLocked(true);
-        setGallery(null);
-        const home = await call("/api/client/home");
-        const row = ((home as { galleries?: { id: string; name: string; selectionCompletedAt?: number }[] }).galleries ?? []).find(
-          (item) => item.id === params.eventId,
-        );
-        setLockedMeta({
-          name: row?.name ?? "",
-          completedAt: row?.selectionCompletedAt ?? null,
-        });
+        await showLockedGallery();
         return;
       }
       throw reason;
     }
-    const albumData = await call(`/api/client/events/${params.eventId}/album`);
-    setDesignUrl(albumData.designUrl ? String(albumData.designUrl) : null);
-  }, [call, params.eventId, subGalleryId]);
+    await loadAlbum();
+  }, [call, params.eventId, subGalleryId, showLockedGallery, loadAlbum]);
 
   useEffect(() => {
-    if (!session || locked) return;
+    if (!session || locked || subGalleryId) return;
+    let active = true;
     call(`/api/client/events/${params.eventId}`)
-      .then((data) => {
-        const subs = (data as { subGalleries?: { id: string }[] }).subGalleries ?? [];
-        if (subs[0] && !subGalleryId) setSubGalleryId(subs[0].id);
+      .then(async (data) => {
+        if (!active) return;
+        const galleryData = data as unknown as Gallery;
+        const firstFolderId = galleryData.subGalleries?.[0]?.id ?? "";
+        applyGallery(galleryData, firstFolderId);
+        if (firstFolderId) {
+          openedFromFirstResponse.current = true;
+          setSubGalleryId(firstFolderId);
+        }
+        await loadAlbum();
       })
-      .catch((reason) => {
+      .catch(async (reason) => {
+        if (!active) return;
         const msg = reason instanceof Error ? reason.message : "";
-        if (!msg.toLowerCase().includes("locked")) setError(msg);
+        if (msg.toLowerCase().includes("locked")) {
+          await showLockedGallery();
+          return;
+        }
+        setError(msg);
       });
-  }, [session, call, params.eventId, subGalleryId, locked]);
+    return () => {
+      active = false;
+    };
+  }, [session, call, params.eventId, subGalleryId, locked, applyGallery, loadAlbum, showLockedGallery]);
 
   useEffect(() => {
     if (!session || !subGalleryId) return;
+    if (openedFromFirstResponse.current) {
+      openedFromFirstResponse.current = false;
+      return;
+    }
     load().catch((reason) => setError(reason.message));
   }, [session, load, subGalleryId]);
 
@@ -204,7 +242,7 @@ export default function ClientGalleryPage() {
                 </button>
               )
             )}
-            {event.downloadsEnabled && (
+            {event.downloadsEnabled && downloadStatus === "approved" && (
               <div className="gallery-actions-menu client-event-menu">
                 <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
                   Downloads
@@ -216,34 +254,20 @@ export default function ClientGalleryPage() {
                       onClick={async () => {
                         const job = await call(`/api/client/events/${params.eventId}/downloads`, {
                           method: "POST",
-                          body: JSON.stringify({ type: "selected" }),
+                          body: JSON.stringify({}),
                         });
                         const manifest = (job.manifest as { url: string }[]) ?? [];
-                        for (const file of manifest.slice(0, 25)) window.open(file.url, "_blank");
-                        setMessage(`Prepared ${manifest.length} selected file links.`);
+                        const note = typeof job.message === "string" ? job.message : "";
+                        setMessage(note || `Prepared ${manifest.length} final photograph links.`);
+                        for (const file of manifest.slice(0, 25)) {
+                          if (file.url) window.open(file.url, "_blank");
+                        }
                         setMenuOpen(false);
                         await load();
                       }}
                     >
-                      Download selected
+                      Download final photographs
                     </button>
-                    {event.allowGalleryZip && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const job = await call(`/api/client/events/${params.eventId}/downloads`, {
-                            method: "POST",
-                            body: JSON.stringify({ type: "gallery" }),
-                          });
-                          const manifest = (job.manifest as { url: string }[]) ?? [];
-                          setMessage(`Gallery manifest ready (${manifest.length} files).`);
-                          setMenuOpen(false);
-                          await load();
-                        }}
-                      >
-                        Full gallery manifest
-                      </button>
-                    )}
                   </div>
                 )}
               </div>

@@ -22,7 +22,7 @@ const response = await fetch(endpoint);
 const payload = await response.json();
 
 if (!response.ok || typeof payload.access_token !== "string" || typeof payload.expires_in !== "number") {
-  console.error("Instagram did not refresh the token. Refresh only works when the token is still valid and at least 24 hours old. If it has expired, authorize the account again at /api/instagram/login.");
+  console.error("Instagram did not refresh the token. Refresh only works when the token is still valid and at least 24 hours old. If it has expired, sign in as staff and connect again at /admin/instagram.");
   process.exit(1);
 }
 

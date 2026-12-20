@@ -6,14 +6,29 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "emulators": "node scripts/start-emulators.mjs",
+    "verify:isolation": "node scripts/verify-firebase-isolation.mjs",
+    "preflight:tests": "node scripts/preflight-test-suite.mjs",
+    "dev:test": "node scripts/start-test-server.mjs",
+    "test:navigation": "playwright test tests/e2e/navigation.spec.ts",
+    "test:enquiry": "vitest run tests/api/enquiries.test.ts",
+    "test:authz": "vitest run tests/api/authorization.test.ts",
+    "test:photo": "vitest run tests/api/photo-deletion.test.ts",
+    "test:event": "vitest run tests/api/event-deletion.test.ts",
+    "test:records": "vitest run tests/api/client-records.test.ts tests/unit/client-record-clear.test.ts",
+    "test:upload": "vitest run tests/api/staff-upload.test.ts",
+    "test:logout": "vitest run tests/api/logout-revocation.test.ts tests/unit/session-revocation.test.ts && playwright test tests/e2e/logout.spec.ts",
+    "test:permanent": "vitest run tests/api/permanent-client-deletion.test.ts",
+    "test:workflows": "vitest run tests/api/portal-workflows.test.ts && playwright test tests/e2e/portal-workflows.spec.ts",
+    "test:behaviour": "vitest run tests/unit/view-state.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1173.0",
     "@aws-sdk/s3-request-presigner": "^3.1173.0",
     "firebase": "^13.3.0",
     "firebase-admin": "^14.5.1",
-    "next": "16.4.2",
+    "next": "16.5.2",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -23,13 +38,16 @@
     }
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.2",
+    "eslint-config-next": "16.5.2",
+    "firebase-tools": "^15.40.0",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.7"
   }
 }

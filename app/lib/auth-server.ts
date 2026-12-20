@@ -41,6 +41,7 @@ export class InvalidEventIdError extends Error {
 export type AuthenticatedUser = {
   uid: string;
   email?: string;
+  authTime: number;
 };
 
 export type EventMembershipRole = "owner" | "editor";
@@ -49,7 +50,7 @@ export type EventUploadAccess = {
   user: AuthenticatedUser;
   eventId: string;
   staff: {
-    role: "staff";
+    role: "owner" | "staff";
     status: "active";
   };
   membership: {
@@ -77,11 +78,15 @@ export async function requireAuthenticatedUser(request: Request): Promise<Authen
 
   try {
     const decoded = await adminAuth.verifyIdToken(token, true);
+    const authTime = Number(decoded.auth_time);
     return {
       uid: decoded.uid,
       email: decoded.email,
+      authTime: Number.isFinite(authTime) ? authTime : 0,
     };
   } catch (error) {
+    const code = typeof error === "object" && error && "code" in error ? String((error as { code: unknown }).code) : "";
+    if (code === "auth/user-disabled") throw new ForbiddenError("This account is inactive.");
     if (error instanceof UnauthorizedError || isInvalidTokenError(error)) {
       throw new UnauthorizedError();
     }
@@ -106,14 +111,26 @@ export async function requireEventUploadAccess(
   const user = await requireAuthenticatedUser(request);
   assertEventId(eventId);
 
+  const eventSnapshot = await adminDb.collection("events").doc(eventId).get();
+  if (!eventSnapshot.exists) throw new ForbiddenError("Event upload access is required.");
+
   const [userSnapshot, membershipSnapshot] = await Promise.all([
     adminDb.collection("users").doc(user.uid).get(),
     adminDb.collection("events").doc(eventId).collection("members").doc(user.uid).get(),
   ]);
 
   const staffRecord = userSnapshot.data();
-  if (!userSnapshot.exists || staffRecord?.role !== "staff" || staffRecord?.status !== "active") {
+  if (!userSnapshot.exists || (staffRecord?.role !== "staff" && staffRecord?.role !== "owner") || staffRecord?.status !== "active") {
     throw new ForbiddenError("Active staff access is required.");
+  }
+
+  if (staffRecord.role === "owner") {
+    return {
+      user,
+      eventId,
+      staff: { role: "owner", status: "active" },
+      membership: { role: "owner" },
+    };
   }
 
   const membershipRole = membershipSnapshot.data()?.role;
@@ -125,7 +142,7 @@ export async function requireEventUploadAccess(
     user,
     eventId,
     staff: {
-      role: "staff",
+      role: staffRecord.role === "owner" ? "owner" : "staff",
       status: "active",
     },
     membership: {

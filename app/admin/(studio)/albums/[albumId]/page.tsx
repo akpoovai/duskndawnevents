@@ -9,6 +9,7 @@ import {
   ALBUM_PRODUCTION_STATUS_LABELS,
   ALBUM_REVIEW_STATUS_LABELS,
 } from "../../../../lib/panel-constants";
+import { ALBUM_PRODUCTION_STATUSES } from "../../../../lib/studio/constants";
 import { usePortalContext } from "../../../../components/panel/portal";
 
 type Album = {
@@ -20,7 +21,7 @@ type Album = {
   productionStatus: string;
   approvalProgress: { approved: number; total: number; changes: number; awaiting: number };
   finalApprovedAt: number | null;
-  productionHistory: { status: string; at: number }[];
+  productionHistory: { status: string; at: number; actorUid?: string }[];
 };
 
 export default function AdminAlbumDetailPage() {
@@ -30,7 +31,6 @@ export default function AdminAlbumDetailPage() {
   const [pages, setPages] = useState<AlbumViewerPage[]>([]);
   const [error, setError] = useState("");
   const [replacePageId, setReplacePageId] = useState<string | undefined>();
-  const [reopenReason, setReopenReason] = useState("");
 
   const load = useCallback(async () => {
     if (!albumId) return;
@@ -40,7 +40,7 @@ export default function AdminAlbumDetailPage() {
     setPages(
       ((data.pages as AlbumViewerPage[]) ?? []).map((page) => ({
         ...page,
-        imageUrl: (page as { imageUrl?: string }).imageUrl ?? null,
+        hasImage: (page as { hasImage?: boolean }).hasImage === true,
       })),
     );
   }, [albumId, call]);
@@ -79,9 +79,13 @@ export default function AdminAlbumDetailPage() {
     await load();
   }
 
-  if (!album) return <p className="panel-status studio-legacy">Loading album…</p>;
+  if (!album) {
+    return <p className={error ? "panel-error studio-legacy" : "panel-status studio-legacy"}>{error || "Loading album…"}</p>;
+  }
 
-  const productionSteps = ["sent_for_printing", "printing", "ready", "delivered"] as const;
+  const productionSteps = ALBUM_PRODUCTION_STATUSES;
+  const currentProduction = productionSteps.indexOf(album.productionStatus as (typeof productionSteps)[number]);
+  const nextProduction = currentProduction >= 0 ? productionSteps[currentProduction + 1] : undefined;
 
   return (
     <div className="studio-legacy">
@@ -104,15 +108,19 @@ export default function AdminAlbumDetailPage() {
       {error && <p className="panel-error">{error}</p>}
 
       <div className="panel-actions">
-        <button className="panel-button" type="button" onClick={() => runAction("send_for_review").catch((e) => setError(e.message))}>
-          Send for client review
-        </button>
-        {album.reviewStatus === "finally_approved" && (
+        {album.reviewStatus !== "finally_approved" ? (
+          <button className="panel-button" type="button" onClick={() => runAction("send_for_review").catch((e) => setError(e.message))}>
+            Send for client review
+          </button>
+        ) : (
+          <p className="panel-status">Final approval is locked. Only an owner can reopen it.</p>
+        )}
+        {album.reviewStatus === "finally_approved" && session?.role === "owner" && (
           <button
             className="panel-button-quiet"
             type="button"
             onClick={() => {
-              const reason = reopenReason.trim() || window.prompt("Reason for reopening approval?") || "";
+              const reason = window.prompt("Reason for reopening approval?")?.trim() ?? "";
               if (!reason) return;
               runAction("reopen", { reason }).catch((e) => setError(e.message));
             }}
@@ -126,16 +134,22 @@ export default function AdminAlbumDetailPage() {
         <section className="panel-section">
           <p className="panel-kicker">Production</p>
           <div className="album-production-track">
-            {productionSteps.map((step) => (
-              <button
-                key={step}
-                type="button"
-                className={`panel-button-quiet${album.productionStatus === step ? " is-active" : ""}`}
-                onClick={() => runAction("production", { productionStatus: step }).catch((e) => setError(e.message))}
-              >
-                {ALBUM_PRODUCTION_STATUS_LABELS[step]}
-              </button>
-            ))}
+            {productionSteps.map((step) =>
+              step === nextProduction ? (
+                <button
+                  key={step}
+                  type="button"
+                  className="panel-button"
+                  onClick={() => runAction("production", { productionStatus: step }).catch((e) => setError(e.message))}
+                >
+                  {ALBUM_PRODUCTION_STATUS_LABELS[step]}
+                </button>
+              ) : (
+                <span key={step} className={album.productionStatus === step ? "is-active" : ""}>
+                  {ALBUM_PRODUCTION_STATUS_LABELS[step]}
+                </span>
+              ),
+            )}
           </div>
           <ul className="panel-list">
             {album.productionHistory.map((row, index) => (
@@ -152,7 +166,7 @@ export default function AdminAlbumDetailPage() {
         load().catch(() => undefined);
       }} />
 
-      <AlbumViewer pages={pages} mode="admin" />
+      <AlbumViewer albumId={albumId} pages={pages} mode="admin" />
 
       <section className="panel-section">
         <p className="panel-kicker">Page list</p>

@@ -237,6 +237,21 @@
   line-height: 1.5;
 }
 
+.archive-dialog .archive-field input {
+  width: 100%;
+  height: 48px;
+  box-sizing: border-box;
+  border: 1px solid rgba(32, 35, 33, 0.12);
+  border-radius: 2px;
+  padding: 0 14px;
+  background: #f5f2ec;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.95rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .archive-dialog-actions {
   display: flex;
   flex-wrap: wrap;

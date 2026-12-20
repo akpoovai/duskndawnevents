@@ -6,7 +6,7 @@ export async function GET(request: Request, context: { params: Promise<{ albumId
   const { albumId } = await context.params;
   return handlePlatform(async () => {
     await requireStaffSession(request);
-    return getAlbumWithPages(albumId, { signedUrls: true });
+    return getAlbumWithPages(albumId, { viewer: true });
   });
 }
 

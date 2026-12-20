@@ -117,10 +117,14 @@ export default function EventDetailPage() {
             await call(`/api/admin/events/${event.id}/media/${assetId}`, { method: "PATCH", body: JSON.stringify({ subGalleryId }) });
             await load();
           }}
-          onDelete={async (assetId) => {
-            await call(`/api/admin/events/${event.id}/media/${assetId}`, { method: "DELETE" });
-            await load();
-          }}
+          onDelete={
+            session?.role === "owner"
+              ? async (assetId) => {
+                  await call(`/api/admin/events/${event.id}/media/${assetId}`, { method: "DELETE" });
+                  await load();
+                }
+              : undefined
+          }
         />
       </div>
     );

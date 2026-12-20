@@ -1,4 +1,4 @@
-import { handlePlatform, readJson } from "../../../../lib/platform";
+import { handlePlatform, PlatformError, readJson } from "../../../../lib/platform";
 import {
   clientFinalAlbumApproval,
   clientPageAction,
@@ -12,7 +12,7 @@ export async function GET(request: Request, context: { params: Promise<{ albumId
   return handlePlatform(async () => {
     const session = await requireClientSession(request);
     await requireClientAlbum(albumId, session.uid);
-    return getAlbumWithPages(albumId, { signedUrls: true });
+    return getAlbumWithPages(albumId, { viewer: true });
   });
 }
 
@@ -26,6 +26,6 @@ export async function POST(request: Request, context: { params: Promise<{ albumI
     if (action === "approve" || action === "request_changes") {
       return clientPageAction(albumId, session.uid, String(body.pageId ?? ""), action, String(body.comment ?? ""));
     }
-    throw new Error("Unknown action.");
+    throw new PlatformError(400, "Unknown action.");
   });
 }

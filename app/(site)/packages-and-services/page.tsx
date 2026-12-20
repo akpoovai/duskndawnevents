@@ -11,37 +11,39 @@ export const metadata: Metadata = {
 export default function PackagesAndServicesPage() {
   return (
     <main className="inner-page services-page">
-      <header className="folio-intro">
+      <header className="services-intro">
         <h1>Packages &amp; Services</h1>
-        <p className="folio-kicker">Photography and film for the celebrations that matter</p>
-        <p>
-          Every family celebrates differently. We do not ask you to pick from rigid packages — tell us about your day, and we
-          will shape coverage around it.
-        </p>
+        <p className="services-lead">Photography and film for the celebrations that matter.</p>
+        <p>Tell us about your day, and we will shape the coverage around it.</p>
       </header>
 
       <div className="services-grid">
         {serviceOfferings.map((service) => (
           <article className="services-card" key={service.slug}>
             <figure className="services-card-photo">
-              <Image src={service.image.src} alt={service.image.alt} fill sizes="(max-width: 767px) 90vw, 380px" style={{ objectFit: "cover" }} />
-              <span className="folio-card-scrim" aria-hidden="true" />
+              <Image
+                src={service.image.src}
+                alt={service.image.alt}
+                fill
+                quality={90}
+                sizes="(max-width: 640px) 92vw, (max-width: 900px) 46vw, 32vw"
+                style={{ objectFit: "cover", objectPosition: service.image.position ?? "center center" }}
+              />
             </figure>
             <div className="services-card-copy">
               <h2>{service.name}</h2>
               <p>{service.description}</p>
-              <Link className="story-pill" href={`/contact?service=${encodeURIComponent(service.slug)}`}>
-                Enquire about this service
+              <Link className="services-enquire" href={`/contact?service=${encodeURIComponent(service.slug)}`}>
+                Enquire
               </Link>
             </div>
           </article>
         ))}
       </div>
 
-      <section className="services-cta">
-        <h2>Not sure which service you need?</h2>
-        <p>Send us a general enquiry and we will guide you through photography, film, and album options.</p>
-        <Link className="story-pill" href="/contact">
+      <section className="services-close">
+        <p>Not sure where to begin?</p>
+        <Link className="services-enquire" href="/contact">
           Send a general enquiry
         </Link>
       </section>

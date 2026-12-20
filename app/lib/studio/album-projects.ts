@@ -1,10 +1,12 @@
 import "server-only";
 
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { adminDb } from "../firebase-admin";
 import { listEvents, PlatformError, type StudioEvent } from "../platform";
-import { r2BucketName, r2Client } from "../r2";
+import { getR2BucketName, noteDisabledObject, r2Client, r2IsDisabled } from "../r2";
+import { isMissingStorageObject } from "../r2-delete";
+import { ALBUM_PRODUCTION_STATUS_LABELS } from "../panel-constants";
 import { ALBUM_PAGE_STATUSES, ALBUM_PRODUCTION_STATUSES, ALBUM_REVIEW_STATUSES } from "./constants";
 import { logActivity } from "./activity";
 import { notifyClientPortal } from "./client-portal-notifications";
@@ -63,7 +65,7 @@ export type AlbumProject = {
   visibleToClient: boolean;
   pageCount: number;
   approvalProgress: { total: number; approved: number; changes: number; awaiting: number };
-  productionHistory: { status: AlbumProductionStatus; at: number }[];
+  productionHistory: { status: AlbumProductionStatus; at: number; actorUid?: string }[];
   createdAt: number;
   updatedAt: number;
 };
@@ -111,9 +113,10 @@ function albumFrom(id: string, data: AlbumDoc): AlbumProject {
       awaiting: Number(progress.awaiting ?? 0),
     },
     productionHistory: Array.isArray(data.productionHistory)
-      ? data.productionHistory.map((row: { status?: unknown; at?: unknown }) => ({
+      ? data.productionHistory.map((row: { status?: unknown; at?: unknown; actorUid?: unknown }) => ({
           status: productionStatus(row.status),
           at: Number(row.at ?? 0),
+          ...(typeof row.actorUid === "string" && row.actorUid ? { actorUid: row.actorUid } : {}),
         }))
       : [],
     createdAt: Number(data.createdAt ?? 0),
@@ -171,9 +174,18 @@ async function requireAlbum(albumId: string) {
 
 export async function albumPageImageUrl(key: string) {
   if (!key) throw new PlatformError(400, "Image is missing.");
+  if (r2IsDisabled()) {
+    try {
+      await r2Client.send(new HeadObjectCommand({ Bucket: getR2BucketName(), Key: key }));
+    } catch (error) {
+      if (isMissingStorageObject(error)) throw new PlatformError(404, "The album image could not be opened.");
+      throw new PlatformError(503, "The album image could not be opened.");
+    }
+    return `http://127.0.0.1:0/${key}`;
+  }
   return getSignedUrl(
     r2Client,
-    new GetObjectCommand({ Bucket: r2BucketName, Key: key, ResponseContentDisposition: "inline" }),
+    new GetObjectCommand({ Bucket: getR2BucketName(), Key: key, ResponseContentDisposition: "inline" }),
     { expiresIn: 600 },
   );
 }
@@ -327,9 +339,13 @@ export async function presignAlbumPageUpload(
     if (pages.length >= 200) throw new PlatformError(400, "Album cannot exceed 200 pages.");
   }
   const key = `album-projects/${albumId}/pages/${pageId}-v${revision}.${ext}`;
+  if (r2IsDisabled()) {
+    noteDisabledObject(key, { size, contentType, mode: "ok" });
+    return { uploadUrl: `http://127.0.0.1:0/${key}`, key, pageId, revision, contentType };
+  }
   const url = await getSignedUrl(
     r2Client,
-    new PutObjectCommand({ Bucket: r2BucketName, Key: key, ContentType: contentType, ContentLength: size }),
+    new PutObjectCommand({ Bucket: getR2BucketName(), Key: key, ContentType: contentType, ContentLength: size }),
     { expiresIn: 600 },
   );
   return { uploadUrl: url, key, pageId, revision, contentType };
@@ -348,6 +364,15 @@ export async function completeAlbumPageUpload(
 ) {
   const album = await requireAlbum(albumId);
   if (album.reviewStatus === "finally_approved") throw new PlatformError(400, "Album is finally approved.");
+  if (!body.key.startsWith(`album-projects/${albumId}/`)) {
+    throw new PlatformError(400, "The file has not been uploaded yet.");
+  }
+  try {
+    await r2Client.send(new HeadObjectCommand({ Bucket: getR2BucketName(), Key: body.key }));
+  } catch (error) {
+    if (isMissingStorageObject(error)) throw new PlatformError(400, "The file has not been uploaded yet.");
+    throw new PlatformError(503, "The album image could not be verified.");
+  }
   const now = Date.now();
   const pagesRef = albumRef(albumId).collection("pages");
   const replaceId = body.replacePageId && ID_PATTERN.test(body.replacePageId) ? body.replacePageId : null;
@@ -382,7 +407,7 @@ export async function completeAlbumPageUpload(
       updatedAt: now,
     });
     if (oldKey && oldKey !== body.key) {
-      await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: oldKey })).catch(() => undefined);
+      await r2Client.send(new DeleteObjectCommand({ Bucket: getR2BucketName(), Key: oldKey })).catch(() => undefined);
     }
   } else {
     const pages = await listAlbumPages(albumId);
@@ -432,7 +457,7 @@ export async function deleteAlbumPage(albumId: string, pageId: string) {
   if (!snap.exists) throw new PlatformError(404, "Page not found.");
   const key = String(snap.data()?.imageKey ?? "");
   await ref.delete();
-  if (key) await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => undefined);
+  if (key) await r2Client.send(new DeleteObjectCommand({ Bucket: getR2BucketName(), Key: key })).catch(() => undefined);
   await renumberPages(albumId);
   return listAlbumPages(albumId);
 }
@@ -471,6 +496,9 @@ async function deriveReviewStatus(albumId: string) {
 
 export async function sendAlbumForClientReview(albumId: string) {
   const album = await requireAlbum(albumId);
+  if (album.reviewStatus === "finally_approved" || album.finalApprovedAt !== null) {
+    throw new PlatformError(400, "This album is finally approved. An owner must reopen it before it can be sent for review.");
+  }
   const pages = await listAlbumPages(albumId);
   if (!pages.length) throw new PlatformError(400, "Upload at least one page before sending for review.");
   const now = Date.now();
@@ -480,8 +508,6 @@ export async function sendAlbumForClientReview(albumId: string) {
     reviewStatus: "awaiting_client_review",
     sentForReviewAt: now,
     reviewVersion: nextVersion,
-    finalApprovedAt: null,
-    finalApprovedVersion: null,
     updatedAt: now,
   });
   const batch = adminDb.batch();
@@ -515,39 +541,97 @@ export async function sendAlbumForClientReview(albumId: string) {
   return requireAlbum(albumId);
 }
 
-export async function reopenAlbumApproval(albumId: string, reason: string) {
+export async function reopenAlbumApproval(albumId: string, reason: string, actorUid: string) {
   const album = await requireAlbum(albumId);
+  if (album.reviewStatus !== "finally_approved") {
+    throw new PlatformError(400, "Only a finally approved album can be reopened.");
+  }
+  const text = reason.trim();
+  if (!text) throw new PlatformError(400, "A reason is required to reopen approval.");
   const now = Date.now();
+  const pages = await listAlbumPages(albumId);
   await albumRef(albumId).update({
-    reviewStatus: "reopened",
+    reviewStatus: "awaiting_client_review",
     productionStatus: "not_started",
     visibleToClient: true,
     reopenedAt: now,
-    reopenReason: reason.slice(0, 2000),
+    reopenReason: text.slice(0, 2000),
     finalApprovedAt: null,
     finalApprovedVersion: null,
     updatedAt: now,
   });
+  if (pages.length) {
+    const batch = adminDb.batch();
+    for (const page of pages) {
+      batch.update(albumRef(albumId).collection("pages").doc(page.id), {
+        pageStatus: "awaiting_review",
+        approvedAt: null,
+        changesRequestedAt: null,
+        clientComment: "",
+        updatedSinceReview: false,
+        updatedAt: now,
+      });
+    }
+    await batch.commit();
+  }
+  await syncProgress(albumId);
   await notifyClientPortal({
     clientId: album.clientId,
     albumId,
     type: "album_resubmitted",
     title: "Album reopened for review",
-    message: reason.slice(0, 500) || "Your album needs another review.",
+    message: text.slice(0, 500),
     href: `/client/albums/${albumId}`,
     dedupeKey: `reopen:${albumId}:${now}`,
+  });
+  await logActivity({
+    type: "album_reopened",
+    clientId: album.clientId,
+    eventId: album.eventId,
+    actorUid,
+    actorRole: "staff",
+    metadata: { albumId, reviewVersion: album.reviewVersion },
   });
   return requireAlbum(albumId);
 }
 
-export async function updateProductionStatus(albumId: string, status: AlbumProductionStatus) {
+async function verifyAlbumPagesForDelivery(albumId: string) {
+  const pages = await listAlbumPages(albumId);
+  if (!pages.length) {
+    throw new PlatformError(400, "The album has no pages. The album was not marked delivered.");
+  }
+  for (const page of pages) {
+    if (!page.imageKey) {
+      throw new PlatformError(400, `Page ${page.pageNumber} is missing its photograph. The album was not marked delivered.`);
+    }
+    try {
+      await r2Client.send(new HeadObjectCommand({ Bucket: getR2BucketName(), Key: page.imageKey }));
+    } catch (error) {
+      if (isMissingStorageObject(error)) {
+        throw new PlatformError(400, `Page ${page.pageNumber} could not be found in storage. The album was not marked delivered.`);
+      }
+      throw new PlatformError(503, "The album images could not be verified. The album was not marked delivered.");
+    }
+  }
+}
+
+export async function updateProductionStatus(albumId: string, status: AlbumProductionStatus, actorUid: string) {
   const album = await requireAlbum(albumId);
   if (album.reviewStatus !== "finally_approved") {
     throw new PlatformError(400, "Final client approval is required before production updates.");
   }
   if (!ALBUM_PRODUCTION_STATUSES.includes(status)) throw new PlatformError(400, "Invalid production status.");
+  if (status === album.productionStatus) {
+    throw new PlatformError(400, "The album is already at this production stage.");
+  }
+  const currentIndex = ALBUM_PRODUCTION_STATUSES.indexOf(album.productionStatus);
+  const nextStatus = ALBUM_PRODUCTION_STATUSES[currentIndex + 1];
+  if (status !== nextStatus) {
+    throw new PlatformError(400, "Production can only move to the next stage.");
+  }
+  if (status === "delivered") await verifyAlbumPagesForDelivery(albumId);
   const now = Date.now();
-  const history = [...album.productionHistory, { status, at: now }];
+  const history = [...album.productionHistory, { status, at: now, actorUid }];
   await albumRef(albumId).update({ productionStatus: status, productionHistory: history, updatedAt: now });
   const type =
     status === "delivered"
@@ -560,7 +644,7 @@ export async function updateProductionStatus(albumId: string, status: AlbumProdu
     albumId,
     type,
     title: "Album production update",
-    message: `${album.title}: ${status.replace(/_/g, " ")}.`,
+    message: `${album.title}: ${ALBUM_PRODUCTION_STATUS_LABELS[status]}.`,
     href: `/client/albums/${albumId}`,
     dedupeKey: `production:${albumId}:${status}:${now}`,
   });
@@ -660,9 +744,31 @@ export async function clientFinalAlbumApproval(albumId: string, clientId: string
   return requireAlbum(albumId);
 }
 
-export async function getAlbumWithPages(albumId: string, options?: { signedUrls?: boolean }) {
+function viewerPage(page: AlbumPage) {
+  return {
+    id: page.id,
+    albumId: page.albumId,
+    sortIndex: page.sortIndex,
+    pageNumber: page.pageNumber,
+    imageFilename: page.imageFilename,
+    contentType: page.contentType,
+    revision: page.revision,
+    pageStatus: page.pageStatus,
+    clientComment: page.clientComment,
+    updatedSinceReview: page.updatedSinceReview,
+    approvedAt: page.approvedAt,
+    changesRequestedAt: page.changesRequestedAt,
+    feedbackHistory: page.feedbackHistory,
+    createdAt: page.createdAt,
+    updatedAt: page.updatedAt,
+    hasImage: Boolean(page.imageKey),
+  };
+}
+
+export async function getAlbumWithPages(albumId: string, options?: { signedUrls?: boolean; viewer?: boolean }) {
   const album = await requireAlbum(albumId);
   const pages = await listAlbumPages(albumId);
+  if (options?.viewer) return { album, pages: pages.map(viewerPage) };
   if (!options?.signedUrls) return { album, pages };
   const withUrls = await Promise.all(
     pages.map(async (page) => ({
@@ -680,7 +786,7 @@ export async function purgeAlbumProjectsForClient(clientId: string, errors: stri
     for (const page of pages.docs) {
       const key = String(page.data().imageKey ?? "");
       if (key) {
-        await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => errors.push(`r2:${key}`));
+        await r2Client.send(new DeleteObjectCommand({ Bucket: getR2BucketName(), Key: key })).catch(() => errors.push(`r2:${key}`));
       }
       await page.ref.delete().catch(() => errors.push(`firestore:albumProjects/${doc.id}/pages/${page.id}`));
     }

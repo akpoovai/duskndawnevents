@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import { Suspense } from "react";
+import { ContactLocationSection } from "../../components/contact-location-section";
+import { ContactReveal } from "../../components/contact-reveal";
 import { EnquiryContactSection } from "../../components/enquiry-contact-section";
-import { connect, contact } from "../../content/site";
+import { contact } from "../../content/site";
 
 export const metadata: Metadata = {
   title: "Contact | Dusk & Dawn Events",
@@ -12,39 +13,40 @@ export const metadata: Metadata = {
 export default function ContactPage() {
   return (
     <main className="inner-page reach-page">
-      <div className="reach-layout">
-        <figure className="reach-photo">
-          <Image
-            src={connect.image.src}
-            alt={connect.image.alt || "A celebration photographed by Dusk & Dawn Events"}
-            fill
-            sizes="(max-width: 900px) 100vw, 46vw"
-            style={{ objectFit: "cover" }}
-          />
-        </figure>
-        <div className="reach-copy">
-          <h1>Get in touch with us.</h1>
-          <a className="reach-phone" href={contact.phoneHref}>
-            {contact.phoneDisplay}
-          </a>
-          <p>{connect.lead}</p>
+      <section className="reach-layout" aria-label="Contact">
+        <ContactReveal className="reach-intro">
+          <p className="reach-kicker">Get in touch</p>
+          <h1>Let&apos;s Create Something Timeless.</h1>
+          <p className="reach-lead">
+            Every beautiful celebration begins with a conversation. Tell us about your special day.
+          </p>
+          <ul className="reach-details">
+            {contact.phoneE164 ? (
+              <li>
+                <span>Phone</span>
+                <a href={contact.phoneHref}>{contact.phoneDisplay}</a>
+              </li>
+            ) : null}
+            <li>
+              <span>Instagram</span>
+              <a href={contact.instagramHref} target="_blank" rel="noopener noreferrer">
+                @duskndawnevents
+              </a>
+            </li>
+            <li>
+              <span>Email</span>
+              <a href={contact.gmailHref}>{contact.gmailDisplay}</a>
+            </li>
+          </ul>
+        </ContactReveal>
+
+        <ContactReveal className="reach-panel">
           <Suspense fallback={<p className="reach-thanks">Loading enquiry form…</p>}>
             <EnquiryContactSection />
           </Suspense>
-          <div className="reach-meta">
-            <div>
-              <h2>E-mail</h2>
-              <a href={contact.emailHref}>{contact.emailDisplay}</a>
-            </div>
-            <div>
-              <h2>WhatsApp</h2>
-              <a href={contact.whatsappHref} target="_blank" rel="noopener noreferrer">
-                {contact.phoneDisplay}
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
+        </ContactReveal>
+      </section>
+      <ContactLocationSection />
     </main>
   );
 }

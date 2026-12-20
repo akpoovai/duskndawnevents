@@ -15,7 +15,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ForbiddenError, InvalidEventIdError, requireEventUploadAccess, UnauthorizedError } from "./auth-server";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "./firebase-admin";
-import { r2BucketName, r2Client } from "./r2";
+import { disabledUploadUrl, getR2BucketName, noteDisabledObject, r2Client, r2IsDisabled } from "./r2";
 
 const PRESIGN_SECONDS = 10 * 60;
 const SESSION_MS = 24 * 60 * 60 * 1000;
@@ -180,7 +180,7 @@ export async function completeUpload(request: Request, assetId: string, body: un
     await recordStaffUploadCompleted(asset.eventId);
   } else if (replaced.previousStorageKey && replaced.previousStorageKey !== replaced.key) {
     await r2Client
-      .send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: replaced.previousStorageKey }))
+      .send(new DeleteObjectCommand({ Bucket: getR2BucketName(), Key: replaced.previousStorageKey }))
       .catch(() => undefined);
   }
   return publicAsset({ ...asset, status: "completed" });
@@ -310,6 +310,9 @@ async function reserveAsset(
       createdAt = Number(existingSnap.data()?.createdAt ?? createdAt);
       subGalleryId = String(existingSnap.data()?.subGalleryId ?? subGalleryId);
     }
+    const finalReview = input.replaceAssetId
+      ? await transaction.get(adminDb.collection("events").doc(input.eventId).collection("finalPhotographs").doc(assetId))
+      : null;
     const now = Date.now();
     const mode: UploadMode = input.fileType.kind === "video" && input.contentLength > SINGLE_PUT_MAX ? "multipart" : "single";
     const asset: AssetRecord = {
@@ -342,6 +345,9 @@ async function reserveAsset(
       { eventId: input.eventId, uid, createdAt: input.replaceAssetId ? createdAt : now },
       { merge: true },
     );
+    if (finalReview?.exists) {
+      transaction.update(finalReview.ref, { state: "needs_review", updatedAt: now });
+    }
     return { asset };
   });
 }
@@ -396,7 +402,7 @@ async function ensureUploadStarted(asset: AssetRecord) {
   try {
     const created = await r2Client.send(
       new CreateMultipartUploadCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
         ContentType: asset.contentType,
       }),
@@ -407,7 +413,7 @@ async function ensureUploadStarted(asset: AssetRecord) {
     } catch {
       await r2Client.send(
         new AbortMultipartUploadCommand({
-          Bucket: r2BucketName,
+          Bucket: getR2BucketName(),
           Key: asset.key,
           UploadId: created.UploadId,
         }),
@@ -421,11 +427,22 @@ async function ensureUploadStarted(asset: AssetRecord) {
 }
 
 async function presignSingle(asset: AssetRecord) {
+  if (r2IsDisabled()) {
+    const filename = asset.originalFilename.toLowerCase();
+    if (!filename.startsWith("missing-")) {
+      noteDisabledObject(asset.key, {
+        size: asset.size,
+        contentType: asset.contentType,
+        mode: filename.startsWith("fail-") ? "fail" : "ok",
+      });
+    }
+    return disabledUploadUrl(asset.key);
+  }
   try {
     return await getSignedUrl(
       r2Client,
       new PutObjectCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
         ContentType: asset.contentType,
         ContentLength: asset.size,
@@ -445,7 +462,7 @@ async function presignPart(asset: AssetRecord, partNumber: number) {
     return await getSignedUrl(
       r2Client,
       new UploadPartCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
         UploadId: asset.uploadId,
         PartNumber: partNumber,
@@ -497,7 +514,7 @@ async function completeMultipart(asset: AssetRecord, body: unknown) {
   try {
     await r2Client.send(
       new CompleteMultipartUploadCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
         UploadId: asset.uploadId,
         MultipartUpload: { Parts: completed },
@@ -518,7 +535,7 @@ async function listStoredParts(asset: AssetRecord) {
     try {
       page = await r2Client.send(
         new ListPartsCommand({
-          Bucket: r2BucketName,
+          Bucket: getR2BucketName(),
           Key: asset.key,
           UploadId: asset.uploadId,
           PartNumberMarker: marker,
@@ -537,7 +554,7 @@ async function verifyStoredObject(asset: AssetRecord) {
   try {
     const head = await r2Client.send(
       new HeadObjectCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
       }),
     );
@@ -621,7 +638,7 @@ async function deleteStoredObject(asset: AssetRecord) {
   try {
     await r2Client.send(
       new DeleteObjectCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
       }),
     );
@@ -636,7 +653,7 @@ async function abortStorage(asset: AssetRecord) {
     if (asset.mode === "multipart" && asset.uploadId) {
       await r2Client.send(
         new AbortMultipartUploadCommand({
-          Bucket: r2BucketName,
+          Bucket: getR2BucketName(),
           Key: asset.key,
           UploadId: asset.uploadId,
         }),
@@ -645,7 +662,7 @@ async function abortStorage(asset: AssetRecord) {
     }
     await r2Client.send(
       new DeleteObjectCommand({
-        Bucket: r2BucketName,
+        Bucket: getR2BucketName(),
         Key: asset.key,
       }),
     );

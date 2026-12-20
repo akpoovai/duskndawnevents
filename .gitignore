@@ -12,9 +12,13 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/blob-report/
 
 # next.js
 /.next/
+/.next-test/
 /out/
 
 # production
@@ -40,6 +44,14 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local Firebase emulator logs and cache
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+# Firebase local restore backup
+firebase.restore.json

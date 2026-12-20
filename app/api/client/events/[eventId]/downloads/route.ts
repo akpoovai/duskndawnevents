@@ -9,16 +9,7 @@ export async function POST(request: Request, context: { params: Promise<{ eventI
     if (!clientDownloadPermitted(event)) {
       throw new PlatformError(403, "Download permission has not been approved for this gallery.");
     }
-    const body = await readJson(request);
-    const type = String((body as { type?: unknown }).type ?? "gallery") as "selected" | "gallery" | "sub_gallery";
-    const selectedOnly = type === "selected";
-    if (type === "gallery" && !event.allowGalleryZip) throw new PlatformError(403, "Full gallery downloads are not enabled.");
-    return createDownloadJob({
-      eventId,
-      clientId: session.uid,
-      type,
-      subGalleryId: String((body as { subGalleryId?: unknown }).subGalleryId ?? "") || null,
-      selectedOnly,
-    });
+    await readJson(request);
+    return createDownloadJob({ eventId, clientId: session.uid });
   });
 }

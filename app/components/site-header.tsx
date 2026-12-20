@@ -5,11 +5,6 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { logo, navLeft, navRight, type NavItem } from "../content/site";
 
-const portalLinks = [
-  { label: "Client Login", href: "/client/login" },
-  { label: "Admin", href: "/admin/login" },
-];
-
 function DesktopNav({ items, align }: { items: NavItem[]; align: "left" | "right" }) {
   return (
     <nav className={`desktop-nav desktop-nav--${align}`} aria-label={align === "left" ? "Primary" : "Secondary"}>
@@ -17,14 +12,15 @@ function DesktopNav({ items, align }: { items: NavItem[]; align: "left" | "right
         {items.map((item) => (
           <li key={item.label} className={item.children ? "nav-item has-sub" : "nav-item"}>
             <div className="nav-link-group">
-              <Link className="nav-link" href={item.href}>
-                {item.label}
-              </Link>
               {item.children ? (
-                <button type="button" className="nav-plus" aria-label={`Open ${item.label} menu`}>
-                  +
+                <button type="button" className="nav-link" aria-haspopup="true">
+                  {item.label}
                 </button>
-              ) : null}
+              ) : (
+                <Link className="nav-link" href={item.href}>
+                  {item.label}
+                </Link>
+              )}
             </div>
             {item.children ? (
               <ul className="dropdown">
@@ -37,15 +33,6 @@ function DesktopNav({ items, align }: { items: NavItem[]; align: "left" | "right
             ) : null}
           </li>
         ))}
-        {align === "right"
-          ? portalLinks.map((item) => (
-              <li key={item.href} className="nav-item">
-                <Link className="nav-link nav-link--quiet" href={item.href}>
-                  {item.label}
-                </Link>
-              </li>
-            ))
-          : null}
       </ul>
     </nav>
   );
@@ -91,7 +78,7 @@ export function SiteHeader() {
           {logo.src ? (
             // The client logo will replace this temporary monogram.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={logo.src} alt="" width={3600} height={2400} />
+            <img src={logo.src} alt="" width={logo.width} height={logo.height} />
           ) : (
             <>
               <span className="logo-mark">{logo.monogram}</span>
@@ -121,20 +108,15 @@ export function SiteHeader() {
             <li key={item.label}>
               {item.children ? (
                 <>
-                  <div className="mobile-parent-row">
-                    <Link className="mobile-link" href={item.href} onClick={() => setOpen(false)}>
-                      {item.label}
-                    </Link>
-                    <button
-                      type="button"
-                      className="mobile-plus"
-                      aria-expanded={portfolioOpen}
-                      aria-label={`Open ${item.label} menu`}
-                      onClick={() => setPortfolioOpen((value) => !value)}
-                    >
-                      {portfolioOpen ? "–" : "+"}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="mobile-link"
+                    aria-expanded={portfolioOpen}
+                    onClick={() => setPortfolioOpen((value) => !value)}
+                  >
+                    {item.label}
+                    <span aria-hidden="true">{portfolioOpen ? "–" : "+"}</span>
+                  </button>
                   {portfolioOpen ? (
                     <ul className="mobile-sub">
                       {item.children.map((child) => (
@@ -152,13 +134,6 @@ export function SiteHeader() {
                   {item.label}
                 </Link>
               )}
-            </li>
-          ))}
-          {portalLinks.map((item) => (
-            <li key={item.href}>
-              <Link className="mobile-link mobile-link--quiet" href={item.href} onClick={() => setOpen(false)}>
-                {item.label}
-              </Link>
             </li>
           ))}
         </ul>

@@ -173,9 +173,11 @@ export default function ManageClientDetailPage() {
               <option value="album_issued">Album issued</option>
             </select>
           </label>
-          <button className="client-detail-delete" type="button" disabled={!clientName} onClick={() => setDeleteOpen(true)}>
-            Delete client
-          </button>
+          {session?.role === "owner" ? (
+            <button className="client-detail-delete" type="button" disabled={!clientName} onClick={() => setDeleteOpen(true)}>
+              Delete client
+            </button>
+          ) : null}
         </div>
       </header>
 
@@ -291,7 +293,7 @@ export default function ManageClientDetailPage() {
         </>
       )}
 
-      {deleteOpen && (
+      {session?.role === "owner" && deleteOpen && (
         <DeleteClientDialog
           clientName={clientName}
           onCancel={() => setDeleteOpen(false)}

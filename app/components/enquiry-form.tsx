@@ -47,12 +47,10 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
         const name = String(form.get("name") ?? "").trim();
         const phone = String(form.get("phone") ?? "").trim();
         const email = String(form.get("email") ?? "").trim();
-        const honeypot = String(form.get("company") ?? "").trim();
-        if (honeypot) {
-          setSent(true);
-          return;
-        }
-        if (!name || !phone || !email || !eventType || !servicesInterestedIn) {
+        const honeypot = String(form.get("company") ?? "");
+        const venue = String(form.get("venue") ?? "").trim();
+        const message = String(form.get("message") ?? "").trim();
+        if (!name || !phone || !email || !eventType || !servicesInterestedIn || !venue || !message) {
           setError("Please fill in all required fields.");
           setBusy(false);
           return;
@@ -74,10 +72,11 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
           eventType,
           servicesInterestedIn,
           eventDate: String(form.get("eventDate") ?? "").trim(),
-          venue: String(form.get("venue") ?? "").trim(),
-          location: String(form.get("venue") ?? "").trim(),
-          message: String(form.get("message") ?? "").trim(),
+          venue,
+          location: venue,
+          message,
           sourceService: defaultSourceService || String(form.get("sourceService") ?? "").trim(),
+          company: honeypot,
         };
         try {
           const response = await fetch("/api/enquiries", {
@@ -100,21 +99,21 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
       <input type="hidden" name="sourceService" value={defaultSourceService} />
       <label className="reach-field">
         <span>
-          Full name <abbr title="required">*</abbr>
+          Name <abbr title="required">*</abbr>
         </span>
-        <input name="name" required autoComplete="name" placeholder="Your full name" />
+        <input name="name" required autoComplete="name" />
       </label>
       <label className="reach-field">
         <span>
-          Phone number <abbr title="required">*</abbr>
+          Phone <abbr title="required">*</abbr>
         </span>
-        <input name="phone" type="tel" required autoComplete="tel" placeholder="Your phone number" />
+        <input name="phone" type="tel" required autoComplete="tel" />
       </label>
       <label className="reach-field">
         <span>
           Email address <abbr title="required">*</abbr>
         </span>
-        <input name="email" type="email" required autoComplete="email" placeholder="you@example.com" />
+        <input name="email" type="email" required autoComplete="email" />
       </label>
       <label className="reach-field">
         <span>
@@ -148,19 +147,19 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
         </select>
       </label>
       <label className="reach-field">
-        <span>Preferred event date</span>
-        <input name="eventDate" type="date" />
+        <span>
+          Event Location <abbr title="required">*</abbr>
+        </span>
+        <input name="venue" required autoComplete="off" />
       </label>
       <label className="reach-field">
-        <span>Venue / location</span>
-        <input name="venue" placeholder="City, venue, or area" />
-      </label>
-      <label className="reach-field">
-        <span>Message or requirements</span>
-        <textarea name="message" rows={4} placeholder="Tell us about your celebration (optional)" />
+        <span>
+          Event Details <abbr title="required">*</abbr>
+        </span>
+        <textarea name="message" rows={4} required />
       </label>
       {error && <p className="reach-error">{error}</p>}
-      <button className="story-pill" type="submit" disabled={busy}>
+      <button className="reach-submit" type="submit" disabled={busy}>
         {busy ? "Sending…" : "Send enquiry"}
       </button>
     </form>

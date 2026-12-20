@@ -5,7 +5,7 @@ import { ForbiddenError } from "../auth-server";
 
 export async function requireStaffSession(request: Request) {
   const session = await currentSession(request);
-  if (session.role !== "staff") throw new ForbiddenError("Active staff access is required.");
+  if (session.role !== "staff" && session.role !== "owner") throw new ForbiddenError("Active staff access is required.");
   return session;
 }
 

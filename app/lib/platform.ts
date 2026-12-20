@@ -1,12 +1,14 @@
 import "server-only";
 
 import { randomBytes } from "node:crypto";
-import { DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { FieldValue } from "firebase-admin/firestore";
 import { ForbiddenError, InvalidEventIdError, requireAuthenticatedUser, UnauthorizedError } from "./auth-server";
 import { adminAuth, adminDb } from "./firebase-admin";
-import { r2BucketName, r2Client } from "./r2";
+import { getR2BucketName, r2Client, r2IsDisabled } from "./r2";
+import { deleteStoredObject, isMissingStorageObject } from "./r2-delete";
+import { deleteOwnedEventData, EventCleanupError } from "./studio/event-deletion";
 import { logActivity, listClientActivity } from "./studio/activity";
 import { markSelectionCompletionNotificationRead, notifySelectionCompleted } from "./studio/admin-notifications";
 import {
@@ -171,14 +173,14 @@ export async function currentSession(request: Request) {
   const user = await requireAuthenticatedUser(request);
   const snapshot = await adminDb.collection("users").doc(user.uid).get();
   const data = snapshot.data();
-  if (!snapshot.exists || (data?.role !== "staff" && data?.role !== "client")) {
+  if (!snapshot.exists || (data?.role !== "owner" && data?.role !== "staff" && data?.role !== "client")) {
     throw new ForbiddenError("This account does not have portal access.");
   }
   if (data.status !== "active") throw new ForbiddenError("This account is inactive.");
   return {
     uid: user.uid,
     email: user.email ?? String(data.email ?? ""),
-    role: data.role as "staff" | "client",
+    role: data.role as "owner" | "staff" | "client",
     name: String(data.name ?? ""),
     status: "active" as const,
   };
@@ -186,7 +188,13 @@ export async function currentSession(request: Request) {
 
 export async function requireStaff(request: Request) {
   const session = await currentSession(request);
-  if (session.role !== "staff") throw new ForbiddenError("Active staff access is required.");
+  if (session.role !== "staff" && session.role !== "owner") throw new ForbiddenError("Active staff access is required.");
+  return session;
+}
+
+export async function requireOwner(request: Request) {
+  const session = await currentSession(request);
+  if (session.role !== "owner") throw new ForbiddenError("Owner access is required.");
   return session;
 }
 
@@ -661,7 +669,6 @@ export async function ownedEvent(request: Request, eventId: string) {
   if (!ID_PATTERN.test(eventId)) throw new PlatformError(404, "Event was not found.");
   const snapshot = await adminDb.collection("events").doc(eventId).get();
   if (!snapshot.exists) throw new PlatformError(404, "Event was not found.");
-  await ensureStaffMember(eventId, staff.uid);
   return { staff, event: eventFrom(eventId, snapshot.data() ?? {}) };
 }
 
@@ -702,26 +709,16 @@ export async function updateEvent(request: Request, eventId: string, body: unkno
 }
 
 export async function deleteEvent(request: Request, eventId: string) {
+  await requireOwner(request);
   await ownedEvent(request, eventId);
-  const assets = await adminDb.collection("events").doc(eventId).collection("assets").get();
-  await Promise.all(
-    assets.docs.map(async (doc) => {
-      const key = doc.data().key;
-      const uploadId = doc.data().uploadId;
-      if (typeof key === "string") {
-        if (typeof uploadId === "string" && uploadId && doc.data().status !== "completed") {
-          await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => undefined);
-        }
-        await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => undefined);
-      }
-      await adminDb.collection("uploadAssets").doc(doc.id).delete().catch(() => undefined);
-    }),
-  );
-  for (const name of ["assets", "selections", "members", "uploadIdempotency"]) {
-    const docs = await adminDb.collection("events").doc(eventId).collection(name).listDocuments();
-    await Promise.all(docs.map((doc) => doc.delete()));
+  try {
+    await deleteOwnedEventData(eventId);
+  } catch (error) {
+    if (error instanceof EventCleanupError) {
+      throw new PlatformError(error.message === "Event was not found." ? 404 : 503, error.message);
+    }
+    throw error;
   }
-  await adminDb.collection("events").doc(eventId).delete();
   return { deleted: true };
 }
 
@@ -733,7 +730,10 @@ export async function unlockSelection(request: Request, eventId: string) {
 }
 
 async function eventMedia(eventId: string, subGalleryId?: string): Promise<MediaItem[]> {
-  const snapshot = await adminDb.collection("events").doc(eventId).collection("assets").get();
+  const assets = adminDb.collection("events").doc(eventId).collection("assets");
+  const snapshot = subGalleryId
+    ? await assets.where("status", "==", "completed").where("subGalleryId", "==", subGalleryId).get()
+    : await assets.where("status", "==", "completed").get();
   return snapshot.docs
     .map((doc) => ({
       assetId: doc.id,
@@ -774,6 +774,7 @@ async function downloadedIds(eventId: string, clientId: string) {
 }
 
 export async function deleteMedia(request: Request, eventId: string, assetId: string, force = false) {
+  await requireOwner(request);
   await ownedEvent(request, eventId);
   if (!ID_PATTERN.test(assetId)) throw new PlatformError(404, "Media was not found.");
   const ref = adminDb.collection("events").doc(eventId).collection("assets").doc(assetId);
@@ -781,21 +782,37 @@ export async function deleteMedia(request: Request, eventId: string, assetId: st
   if (!snapshot.exists) throw new PlatformError(404, "Media was not found.");
   const selection = await adminDb.collection("events").doc(eventId).collection("selections").doc(assetId).get();
   const favourite = await adminDb.collection("events").doc(eventId).collection("favourites").doc(assetId).get();
-  if (!force && (selection.exists || favourite.exists)) {
-    throw new PlatformError(
-      409,
-      selection.exists && favourite.exists
-        ? "This photo is selected and favourited. Confirm forced delete."
-        : selection.exists
-          ? "This photo is in the album selection. Confirm forced delete."
-          : "This photo is favourited. Confirm forced delete.",
-    );
+  const finalPhoto = await adminDb.collection("events").doc(eventId).collection("finalPhotographs").doc(assetId).get();
+  if (!force && (selection.exists || favourite.exists || finalPhoto.exists)) {
+    if (!finalPhoto.exists) {
+      throw new PlatformError(
+        409,
+        selection.exists && favourite.exists
+          ? "This photo is selected and favourited. Confirm forced delete."
+          : selection.exists
+            ? "This photo is in the album selection. Confirm forced delete."
+            : "This photo is favourited. Confirm forced delete.",
+      );
+    }
+    const reasons = [
+      selection.exists ? "in the album selection" : "",
+      favourite.exists ? "favourited" : "",
+      "in the final photographs",
+    ].filter(Boolean);
+    const detail =
+      reasons.length === 1 ? reasons[0] : `${reasons.slice(0, -1).join(", ")} and ${reasons[reasons.length - 1]}`;
+    throw new PlatformError(409, `This photo is ${detail}. Confirm forced delete.`);
   }
   const key = snapshot.data()?.key;
-  if (typeof key === "string") {
-    await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: key })).catch(() => undefined);
+  if (typeof key === "string" && key.length > 0) {
+    try {
+      await deleteStoredObject(key);
+    } catch {
+      throw new PlatformError(503, "The photo file could not be removed. The gallery record was kept.");
+    }
   }
   await ref.delete();
+  await adminDb.collection("events").doc(eventId).collection("finalPhotographs").doc(assetId).delete();
   await adminDb.collection("uploadAssets").doc(assetId).delete().catch(() => undefined);
   if (selection.exists) await selection.ref.delete();
   if (favourite.exists) await favourite.ref.delete();
@@ -822,8 +839,10 @@ export async function clientEvent(request: Request, eventId: string) {
 
 export async function clientHome(request: Request) {
   const session = await requireClient(request);
-  const events = (await listEvents())
-    .filter((event) => event.clientId === session.uid && event.status !== "cancelled" && !event.archived)
+  const snapshot = await adminDb.collection("events").where("clientId", "==", session.uid).get();
+  const events = snapshot.docs
+    .map((doc) => eventFrom(doc.id, doc.data()))
+    .filter((event) => event.status !== "cancelled" && !event.archived)
     .sort((a, b) => (a.date === b.date ? b.createdAt - a.createdAt : b.date.localeCompare(a.date)));
   const galleries = events.map((event) => ({
     id: event.id,
@@ -850,13 +869,14 @@ export async function clientGallery(request: Request, eventId: string, subGaller
   if (event.galleryExpiryDate && event.galleryExpiryDate < todayKey()) {
     throw new ForbiddenError("This gallery has expired. Contact the studio for access.");
   }
-  const [media, selections, favourites, downloaded, subGalleries, album] = await Promise.all([
+  const [media, selections, favourites, downloaded, subGalleries, album, downloadableIds] = await Promise.all([
     eventMedia(eventId, subGalleryId),
     selectedIds(eventId),
     favouriteIds(eventId),
     downloadedIds(eventId, session.uid),
     listSubGalleries(eventId, { ensureDefault: true }),
     getOrCreateAlbum(eventId),
+    import("./studio/final-photographs").then((mod) => mod.finalPhotographDownloadIds(eventId)),
   ]);
   await logActivity({
     type: "gallery_viewed",
@@ -875,6 +895,7 @@ export async function clientGallery(request: Request, eventId: string, subGaller
       selected: selections.has(item.assetId),
       favourite: favourites.has(item.assetId),
       downloaded: downloaded.has(item.assetId),
+      downloadable: downloadableIds.has(item.assetId),
     })),
     selectedCount: selections.size,
     remaining: Math.max(0, event.selectionLimit - selections.size),
@@ -1036,7 +1057,7 @@ export async function archiveEvent(request: Request, eventId: string, archived: 
 }
 
 export async function resetClientPassword(request: Request, clientId: string) {
-  await requireStaff(request);
+  await requireOwner(request);
   if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
   const client = await adminDb.collection("clients").doc(clientId).get();
   if (!client.exists) throw new PlatformError(404, "Client was not found.");
@@ -1061,18 +1082,22 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
   if (!asset.exists || asset.data()?.status !== "completed" || typeof key !== "string") {
     throw new PlatformError(404, "Media was not found.");
   }
-  if (session.role === "client" && download && !clientDownloadPermitted(event)) {
-    throw new ForbiddenError("Download permission has not been approved for this gallery.");
+  let objectKey = key;
+  if (session.role === "client" && download) {
+    if (!clientDownloadPermitted(event)) {
+      throw new ForbiddenError("Download permission has not been approved for this gallery.");
+    }
+    const { prepareFinalDownloadSet } = await import("./studio/final-photographs");
+    const prepared = await prepareFinalDownloadSet(eventId);
+    const file = prepared.files.find((item) => item.assetId === assetId);
+    if (!file) {
+      const reason = prepared.excluded.find((item) => item.assetId === assetId)?.reason;
+      if (reason === "missing") throw new PlatformError(404, "This photograph is not available for download.");
+      throw new ForbiddenError("This photograph is not approved for download.");
+    }
+    objectKey = file.storageKey;
   }
   const isVideo = String(asset.data()?.contentType ?? "").startsWith("video/");
-  if (session.role === "client" && download && isVideo && !event.allowVideoDownloads) {
-    throw new ForbiddenError("Video downloads are not enabled for this event.");
-  }
-  const subGalleryId = String(asset.data()?.subGalleryId ?? "main");
-  const subFolder = await adminDb.collection("events").doc(eventId).collection("subGalleries").doc(subGalleryId).get();
-  if (session.role === "client" && download && subFolder.exists && subFolder.data()?.allowDownload === false) {
-    throw new ForbiddenError("Downloads are not enabled for this folder.");
-  }
   if (session.role === "client" && download) {
     const limit = event.downloadLimit;
     const count = event.downloadCount;
@@ -1100,11 +1125,20 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
     });
   }
   const filename = String(asset.data()?.originalFilename ?? "download").replace(/[^\w.\- ()]/g, "") || "download";
+  if (r2IsDisabled()) {
+    try {
+      await r2Client.send(new HeadObjectCommand({ Bucket: getR2BucketName(), Key: objectKey }));
+    } catch (error) {
+      if (isMissingStorageObject(error)) throw new PlatformError(404, "Media was not found.");
+      throw new PlatformError(503, "The photo file could not be opened.");
+    }
+    return { url: `http://127.0.0.1:0/${objectKey}`, contentType: String(asset.data()?.contentType ?? ""), filename };
+  }
   const url = await getSignedUrl(
     r2Client,
     new GetObjectCommand({
-      Bucket: r2BucketName,
-      Key: key,
+      Bucket: getR2BucketName(),
+      Key: objectKey,
       ResponseContentDisposition: download ? `attachment; filename="${filename}"` : "inline",
     }),
     { expiresIn: 600 },

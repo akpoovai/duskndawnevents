@@ -76,10 +76,10 @@ export const ALBUM_REVIEW_STATUS_LABELS: Record<string, string> = {
 };
 
 export const ALBUM_PRODUCTION_STATUS_LABELS: Record<string, string> = {
-  not_started: "Not started",
+  not_started: "Ready for production",
   sent_for_printing: "Sent for printing",
   printing: "Printing",
-  ready: "Ready",
+  ready: "Ready for delivery",
   delivered: "Delivered",
 };
 

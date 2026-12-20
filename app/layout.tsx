@@ -32,9 +32,9 @@ const lato = Lato({
 });
 
 export const metadata: Metadata = {
-  title: "Santa Antonio Photography",
-  description:
-    "Premium wedding photographer. Lasting memories through breathtaking, soulful imagery.",
+  title: "Dusk & Dawn Events",
+  applicationName: "Dusk & Dawn Events",
+  description: "Dusk & Dawn Events is a wedding photography and filmmaking studio in Aruppukkottai, Tamil Nadu.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

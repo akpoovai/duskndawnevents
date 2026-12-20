@@ -1,42 +1,84 @@
 import "server-only";
 
-import { DeleteObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
+import { AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
+import type { DocumentReference } from "firebase-admin/firestore";
 import { adminAuth, adminDb } from "../firebase-admin";
-import { PlatformError, requireStaff } from "../platform";
-import { r2BucketName, r2Client } from "../r2";
-import { deleteDocument, listClientDocuments } from "./documents";
+import { PlatformError, requireOwner } from "../platform";
+import { getR2BucketName, r2Client } from "../r2";
+import { deleteStoredObject, isMissingStorageObject } from "../r2-delete";
 import { CLIENT_RECORD_STATUSES, type ClientRecordStatus, saveClientRecordFromProfile } from "./client-records";
-import { purgeAlbumProjectsForClient } from "./album-projects";
 import { purgeStaffNotes } from "./client-staff-notes";
 import { listSubGalleries } from "./sub-galleries";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
-const R2_DELETE_BATCH = 25;
+const STORAGE_KEPT = "The client files could not be removed. The client and its records were kept.";
+const CLEANUP_KEPT = "Client cleanup did not finish. The client was kept so it can be deleted again.";
 
-const EVENT_SUBCOLLECTIONS = [
+const REMOVED_SUBCOLLECTIONS = [
   "assets",
   "selections",
   "favourites",
   "subGalleries",
   "members",
   "downloadHistory",
-  "payments",
   "albums",
+  "albumRevisions",
   "uploadIdempotency",
+  "finalPhotographs",
 ] as const;
 
 type EventRow = { id: string; clientId: string; date?: string };
 
+function storedKey(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function isMissingAuthUser(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "auth/user-not-found";
+}
+
+async function deleteRefs(refs: readonly DocumentReference[]) {
+  for (let index = 0; index < refs.length; index += 100) {
+    await Promise.all(refs.slice(index, index + 100).map((ref) => ref.delete()));
+  }
+}
+
+async function abortOpenUpload(key: string, uploadId: string) {
+  try {
+    await r2Client.send(
+      new AbortMultipartUploadCommand({
+        Bucket: getR2BucketName(),
+        Key: key,
+        UploadId: uploadId,
+      }),
+    );
+  } catch (error) {
+    if (isMissingStorageObject(error)) return;
+    const name = error && typeof error === "object" && "name" in error ? String((error as { name?: unknown }).name ?? "") : "";
+    if (name === "NoSuchUpload") return;
+    throw error;
+  }
+}
+
+function rememberOpenUpload(target: Map<string, { key: string; uploadId: string }>, data: FirebaseFirestore.DocumentData) {
+  const key = storedKey(data.key);
+  const uploadId = data.uploadId;
+  if (!key || data.status === "completed" || typeof uploadId !== "string" || !uploadId) return;
+  target.set(`${key}\n${uploadId}`, { key, uploadId });
+}
+
 async function listClientEvents(clientId: string): Promise<EventRow[]> {
   const snapshot = await adminDb.collection("events").where("clientId", "==", clientId).get();
-  return snapshot.docs.map((doc) => {
-    const data = doc.data();
-    return {
-      id: doc.id,
-      clientId: String(data.clientId ?? ""),
-      date: data.date ? String(data.date) : undefined,
-    };
-  });
+  return snapshot.docs
+    .filter((doc) => String(doc.data().clientId ?? "") === clientId)
+    .map((doc) => {
+      const data = doc.data();
+      return {
+        id: doc.id,
+        clientId,
+        date: data.date ? String(data.date) : undefined,
+      };
+    });
 }
 
 async function assertEventOwnedByClient(eventId: string, clientId: string) {
@@ -46,113 +88,7 @@ async function assertEventOwnedByClient(eventId: string, clientId: string) {
   }
 }
 
-async function collectR2KeysForClient(clientId: string, events: EventRow[], profilePhotoKey: string): Promise<Set<string>> {
-  const keys = new Set<string>();
-  if (profilePhotoKey.trim()) keys.add(profilePhotoKey.trim());
-
-  for (const event of events) {
-    await assertEventOwnedByClient(event.id, clientId);
-    const eventRef = adminDb.collection("events").doc(event.id);
-
-    const assets = await eventRef.collection("assets").get();
-    for (const doc of assets.docs) {
-      const key = String(doc.data().key ?? "").trim();
-      if (key) keys.add(key);
-    }
-
-    const albums = await eventRef.collection("albums").get();
-    for (const doc of albums.docs) {
-      const designKey = String(doc.data().designKey ?? "").trim();
-      if (designKey) keys.add(designKey);
-    }
-
-    const payments = await eventRef.collection("payments").get();
-    for (const doc of payments.docs) {
-      const receiptKey = String(doc.data().receiptKey ?? "").trim();
-      if (receiptKey) keys.add(receiptKey);
-    }
-
-    const uploads = await adminDb.collection("uploadAssets").where("eventId", "==", event.id).get();
-    for (const doc of uploads.docs) {
-      const key = String(doc.data().key ?? "").trim();
-      if (key) keys.add(key);
-    }
-  }
-
-  const documents = await listClientDocuments(clientId, true).catch(() => []);
-  for (const doc of documents) {
-    if (doc.key.trim()) keys.add(doc.key.trim());
-  }
-
-  const albumSnapshot = await adminDb.collection("albumProjects").where("clientId", "==", clientId).get();
-  for (const project of albumSnapshot.docs) {
-    const pages = await project.ref.collection("pages").get();
-    for (const page of pages.docs) {
-      const key = String(page.data().imageKey ?? "").trim();
-      if (key) keys.add(key);
-    }
-  }
-
-  return keys;
-}
-
-async function deleteR2Keys(keys: Set<string>, errors: string[]) {
-  const list = [...keys];
-  for (let offset = 0; offset < list.length; offset += R2_DELETE_BATCH) {
-    const batch = list.slice(offset, offset + R2_DELETE_BATCH);
-    if (!batch.length) continue;
-
-    if (batch.length === 1) {
-      try {
-        await r2Client.send(new DeleteObjectCommand({ Bucket: r2BucketName, Key: batch[0] }));
-      } catch {
-        errors.push(`r2:${batch[0]}`);
-      }
-      continue;
-    }
-
-    try {
-      const response = await r2Client.send(
-        new DeleteObjectsCommand({
-          Bucket: r2BucketName,
-          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
-        }),
-      );
-      for (const entry of response.Errors ?? []) {
-        if (entry.Key) errors.push(`r2:${entry.Key}`);
-      }
-    } catch {
-      for (const key of batch) errors.push(`r2:${key}`);
-    }
-  }
-}
-
-async function purgeEventFirestore(eventId: string, clientId: string, errors: string[]) {
-  await assertEventOwnedByClient(eventId, clientId);
-  const eventRef = adminDb.collection("events").doc(eventId);
-
-  const uploads = await adminDb.collection("uploadAssets").where("eventId", "==", eventId).get();
-  await Promise.all(uploads.docs.map((job) => job.ref.delete().catch(() => errors.push(`firestore:uploadAssets/${job.id}`))));
-
-  for (const name of EVENT_SUBCOLLECTIONS) {
-    const docs = await eventRef.collection(name).listDocuments();
-    await Promise.all(docs.map((row) => row.delete().catch(() => errors.push(`firestore:events/${eventId}/${name}`))));
-  }
-
-  const jobs = await adminDb.collection("downloadJobs").where("eventId", "==", eventId).get();
-  await Promise.all(jobs.docs.map((job) => job.ref.delete().catch(() => errors.push(`firestore:downloadJobs/${job.id}`))));
-
-  await eventRef.delete().catch(() => errors.push(`firestore:events/${eventId}`));
-}
-
-async function purgeAdminNotificationsForEvents(eventIds: string[], errors: string[]) {
-  for (const eventId of eventIds) {
-    const snapshot = await adminDb.collection("adminNotifications").where("reminderId", "==", eventId).get();
-    await Promise.all(snapshot.docs.map((row) => row.ref.delete().catch(() => errors.push(`firestore:adminNotifications/${row.id}`))));
-  }
-}
-
-async function deriveWeddingDate(clientId: string, events: EventRow[]): Promise<string> {
+async function deriveWeddingDate(clientId: string, events: EventRow[]) {
   const dates: string[] = [];
   for (const event of events) {
     if (event.date) dates.push(event.date);
@@ -165,8 +101,113 @@ async function deriveWeddingDate(clientId: string, events: EventRow[]): Promise<
   return dates[0] ?? events[0]?.date ?? "";
 }
 
+async function storagePlan(clientId: string, events: EventRow[], profilePhotoKey: string) {
+  const keys = new Set<string>();
+  const openUploads = new Map<string, { key: string; uploadId: string }>();
+  const photoKey = storedKey(profilePhotoKey);
+  if (photoKey) keys.add(photoKey);
+
+  for (const event of events) {
+    await assertEventOwnedByClient(event.id, clientId);
+    const eventRef = adminDb.collection("events").doc(event.id);
+
+    const assets = await eventRef.collection("assets").get();
+    for (const doc of assets.docs) {
+      const key = storedKey(doc.data().key);
+      if (key) keys.add(key);
+      rememberOpenUpload(openUploads, doc.data());
+    }
+
+    const albums = await eventRef.collection("albums").get();
+    for (const doc of albums.docs) {
+      const key = storedKey(doc.data().designKey);
+      if (key) keys.add(key);
+    }
+
+    const revisions = await eventRef.collection("albumRevisions").get();
+    for (const doc of revisions.docs) {
+      const key = storedKey(doc.data().key);
+      if (key) keys.add(key);
+    }
+
+    const uploads = await adminDb.collection("uploadAssets").where("eventId", "==", event.id).get();
+    for (const doc of uploads.docs) {
+      if (String(doc.data().eventId ?? "") !== event.id) continue;
+      const key = storedKey(doc.data().key);
+      if (key) keys.add(key);
+      rememberOpenUpload(openUploads, doc.data());
+    }
+  }
+
+  const projects = await adminDb.collection("albumProjects").where("clientId", "==", clientId).get();
+  for (const project of projects.docs) {
+    if (String(project.data().clientId ?? "") !== clientId) continue;
+    const pages = await project.ref.collection("pages").get();
+    for (const page of pages.docs) {
+      const key = storedKey(page.data().imageKey);
+      if (key) keys.add(key);
+    }
+  }
+
+  return { keys, openUploads };
+}
+
+async function removeOperationalRecords(clientId: string, events: EventRow[]) {
+  const projects = await adminDb.collection("albumProjects").where("clientId", "==", clientId).get();
+  const projectIds: string[] = [];
+  for (const project of projects.docs) {
+    if (String(project.data().clientId ?? "") !== clientId) continue;
+    projectIds.push(project.id);
+    await deleteRefs(await project.ref.collection("pages").listDocuments());
+    await project.ref.delete();
+  }
+
+  await purgeStaffNotes(clientId);
+  const communications = await adminDb.collection("clients").doc(clientId).collection("communications").listDocuments();
+  await deleteRefs(communications);
+
+  const portalForClient = await adminDb.collection("clientPortalNotifications").where("clientId", "==", clientId).get();
+  await deleteRefs(portalForClient.docs.filter((doc) => String(doc.data().clientId ?? "") === clientId).map((doc) => doc.ref));
+
+  for (const event of events) {
+    await assertEventOwnedByClient(event.id, clientId);
+    const eventRef = adminDb.collection("events").doc(event.id);
+    const eventId = event.id;
+
+    const jobs = await adminDb.collection("downloadJobs").where("eventId", "==", eventId).get();
+    await deleteRefs(jobs.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
+
+    const uploads = await adminDb.collection("uploadAssets").where("eventId", "==", eventId).get();
+    await deleteRefs(uploads.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
+
+    const notices = await adminDb.collection("adminNotifications").where("eventId", "==", eventId).get();
+    await deleteRefs(notices.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
+
+    const reminderNotices = await adminDb.collection("adminNotifications").where("reminderId", "==", eventId).get();
+    const eventPath = `/events/${eventId}`;
+    await deleteRefs(
+      reminderNotices.docs
+        .filter((doc) => String(doc.data().eventId ?? "") === eventId || String(doc.data().href ?? "").includes(eventPath))
+        .map((doc) => doc.ref),
+    );
+
+    const portalForEvent = await adminDb.collection("clientPortalNotifications").where("albumId", "==", eventId).get();
+    await deleteRefs(portalForEvent.docs.filter((doc) => String(doc.data().albumId ?? "") === eventId).map((doc) => doc.ref));
+
+    for (const name of REMOVED_SUBCOLLECTIONS) {
+      await deleteRefs(await eventRef.collection(name).listDocuments());
+    }
+    await eventRef.delete();
+  }
+
+  for (const projectId of projectIds) {
+    const portalForProject = await adminDb.collection("clientPortalNotifications").where("albumId", "==", projectId).get();
+    await deleteRefs(portalForProject.docs.filter((doc) => String(doc.data().albumId ?? "") === projectId).map((doc) => doc.ref));
+  }
+}
+
 export async function permanentlyDeleteClient(request: Request, clientId: string, body: unknown) {
-  const staff = await requireStaff(request);
+  const staff = await requireOwner(request);
   if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
   if (!body || typeof body !== "object") throw new PlatformError(400, "Deletion confirmation is required.");
   const record = body as { confirmName?: unknown; recordStatus?: unknown };
@@ -183,61 +224,42 @@ export async function permanentlyDeleteClient(request: Request, clientId: string
     throw new PlatformError(400, "Type the client name exactly to confirm permanent deletion.");
   }
 
-  const errors: string[] = [];
-  const events = await listClientEvents(clientId);
-  const eventIds = events.map((row) => row.id);
-  const profilePhotoKey = String(profile.profilePhotoKey ?? "");
-
-  await adminAuth.updateUser(clientId, { disabled: true }).catch(() => errors.push("auth:disable"));
-  if (errors.includes("auth:disable")) {
-    throw new PlatformError(500, "Could not disable the client account. Deletion was not started.");
+  try {
+    await adminAuth.updateUser(clientId, { disabled: true });
+  } catch (error) {
+    if (!isMissingAuthUser(error)) {
+      throw new PlatformError(500, "Could not disable the client account. Deletion was not started.");
+    }
   }
 
-  const r2Keys = await collectR2KeysForClient(clientId, events, profilePhotoKey);
-  const r2Errors: string[] = [];
-  await deleteR2Keys(r2Keys, r2Errors);
+  const events = await listClientEvents(clientId);
+  const weddingDate = await deriveWeddingDate(clientId, events);
+  const plan = await storagePlan(clientId, events, storedKey(profile.profilePhotoKey));
 
-  if (r2Errors.length > 0) {
+  try {
+    for (const upload of plan.openUploads.values()) {
+      await abortOpenUpload(upload.key, upload.uploadId);
+    }
+    for (const key of plan.keys) {
+      await deleteStoredObject(key);
+    }
+  } catch {
     await adminDb.collection("deletionLogs").add({
       clientId,
       clientName,
       actorUid: staff.uid,
-      phase: "r2_failed",
-      errors: r2Errors,
-      r2KeyCount: r2Keys.size,
+      phase: "storage_failed",
       createdAt: Date.now(),
-    });
-    return {
-      success: false,
-      partial: true,
-      recordId: null as string | null,
-      deletedEvents: 0,
-      errors: r2Errors,
-      message:
-        "Cloudflare R2 cleanup did not complete. The client account is disabled but profile and galleries were not removed. You can retry deletion after fixing storage access.",
-    };
+    }).catch(() => undefined);
+    throw new PlatformError(503, STORAGE_KEPT);
   }
 
-  await purgeAlbumProjectsForClient(clientId, errors);
-  await purgeStaffNotes(clientId).catch(() => errors.push("staffNotes"));
-  await purgeAdminNotificationsForEvents(eventIds, errors);
-
-  for (const event of events) {
-    await purgeEventFirestore(event.id, clientId, errors);
+  try {
+    await removeOperationalRecords(clientId, events);
+  } catch {
+    throw new PlatformError(503, CLEANUP_KEPT);
   }
 
-  const documents = await listClientDocuments(clientId, true).catch(() => []);
-  for (const doc of documents) {
-    await deleteDocument(clientId, doc.id).catch(() => errors.push(`document:${doc.id}`));
-  }
-
-  const comms = await adminDb.collection("clients").doc(clientId).collection("communications").listDocuments();
-  await Promise.all(comms.map((row) => row.delete().catch(() => errors.push("communications"))));
-
-  const activity = await adminDb.collection("activityLogs").where("clientId", "==", clientId).get();
-  await Promise.all(activity.docs.map((row) => row.ref.delete().catch(() => errors.push(`activity:${row.id}`))));
-
-  const weddingDate = await deriveWeddingDate(clientId, events);
   const saved = await saveClientRecordFromProfile({
     clientId,
     clientName,
@@ -249,30 +271,28 @@ export async function permanentlyDeleteClient(request: Request, clientId: string
     status: recordStatus,
   });
 
-  await adminDb.collection("clients").doc(clientId).delete().catch(() => errors.push("firestore:clients"));
-  await adminDb.collection("users").doc(clientId).delete().catch(() => errors.push("firestore:users"));
-  await adminAuth.deleteUser(clientId).catch(() => errors.push("auth:delete"));
-
   await adminDb.collection("deletionLogs").add({
     clientId,
     clientName,
     actorUid: staff.uid,
     recordId: saved.id,
-    errors,
-    r2KeysDeleted: r2Keys.size,
+    phase: "completed",
     createdAt: Date.now(),
   });
+  await adminDb.collection("users").doc(clientId).delete();
+  try {
+    await adminAuth.deleteUser(clientId);
+  } catch (error) {
+    if (!isMissingAuthUser(error)) throw new PlatformError(503, CLEANUP_KEPT);
+  }
+  await adminDb.collection("clients").doc(clientId).delete();
 
-  const r2Success = r2Errors.length === 0;
-  const success = r2Success && errors.length === 0;
   return {
-    success,
-    partial: !success,
+    success: true,
+    partial: false,
     recordId: saved.id,
     deletedEvents: events.length,
-    errors: [...r2Errors, ...errors],
-    message: success
-      ? "Client permanently deleted. Business record preserved."
-      : "Client data was removed but some cleanup steps failed. Review the deletion log and retry if needed.",
+    errors: [] as string[],
+    message: "Client permanently deleted. The client record, payments, activity, and documents were kept.",
   };
 }

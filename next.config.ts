@@ -1,12 +1,43 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  distDir: process.env.DUSK_FIREBASE_MODE === "emulator" ? ".next-test" : ".next",
   async redirects() {
-    return [{ source: "/admin", destination: "/admin/create-gallery", permanent: false }];
+    return [
+      { source: "/admin", destination: "/admin/create-gallery", permanent: false },
+      { source: "/portfolio", destination: "/portfolio/pre-post-wedding", permanent: false },
+    ];
+  },
+  async headers() {
+    return [
+      {
+        source: "/images/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=0, must-revalidate",
+          },
+        ],
+      },
+      {
+        source: "/images/l/logo-1920.png",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+    ];
   },
   serverExternalPackages: ["firebase-admin"],
   experimental: {
     agentFeedback: true,
+  },
+  logging: {
+    incomingRequests: {
+      ignore: [/\/api\/instagram\/callback/],
+    },
   },
   cacheComponents: true,
   partialPrefetching: true,

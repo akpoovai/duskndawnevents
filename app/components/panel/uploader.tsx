@@ -14,6 +14,12 @@ type Item = {
   idempotencyKey: string;
 };
 
+type Stop = {
+  aborted: boolean;
+  abort: () => void;
+  assetId?: string;
+};
+
 const TYPES: Record<string, string> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -31,7 +37,7 @@ function contentType(file: File) {
   return TYPES[ext] ?? file.type;
 }
 
-function putFile(url: string, body: Blob, type: string, onProgress: (loaded: number) => void, signal: { aborted: boolean; abort: () => void }) {
+function putFile(url: string, body: Blob, type: string, onProgress: (loaded: number) => void, signal: Stop) {
   return new Promise<string>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     signal.abort = () => xhr.abort();
@@ -68,7 +74,7 @@ export function Uploader({
   galleryLocked?: boolean;
 }) {
   const [items, setItems] = useState<Item[]>([]);
-  const stops = useRef(new Map<string, { aborted: boolean; abort: () => void }>());
+  const stops = useRef(new Map<string, Stop>());
 
   const overall = useMemo(() => {
     if (!items.length) return 0;
@@ -87,9 +93,14 @@ export function Uploader({
     next.forEach((item) => void upload(item));
   }
 
+  async function discardUpload(assetId: string | undefined) {
+    if (!assetId) return;
+    await call(`/api/uploads/${assetId}/abort`, { method: "POST" }).catch(() => undefined);
+  }
+
   async function upload(item: Item, resumed = false) {
     const type = contentType(item.file);
-    const stop = { aborted: false, abort: () => undefined };
+    const stop: Stop = { aborted: false, abort: () => undefined, assetId: item.assetId };
     stops.current.set(item.id, stop);
     setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "uploading", error: undefined } : entry)));
     try {
@@ -107,9 +118,14 @@ export function Uploader({
       });
       if (typeof started.assetId === "string") {
         item.assetId = started.assetId;
+        stop.assetId = started.assetId;
         setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, assetId: started.assetId as string } : entry)));
       }
-      if (stop.aborted) return;
+      if (stop.aborted) {
+        await discardUpload(stop.assetId);
+        setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "cancelled" } : entry)));
+        return;
+      }
       if (!resumed && (started.status === "failed" || started.status === "aborted" || (started.mode === "single" && typeof started.url !== "string"))) {
         return upload({ ...item, idempotencyKey: crypto.randomUUID(), assetId: undefined, progress: 0 }, true);
       }
@@ -140,12 +156,23 @@ export function Uploader({
       if (started.mode === "single") {
         await call(`/api/uploads/${started.assetId}/complete`, { method: "POST", body: "{}" });
       }
+      if (stop.aborted) {
+        await discardUpload(stop.assetId);
+        setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "cancelled" } : entry)));
+        return;
+      }
       setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "done", progress: 1 } : entry)));
       if (replaceAssetId) setItems([]);
       onUploaded();
     } catch (error) {
       const message = error instanceof Error ? error.message : "Upload failed.";
-      setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: message === "Cancelled." ? "cancelled" : "failed", error: message } : entry)));
+      if (stop.aborted || message === "Cancelled.") {
+        await discardUpload(stop.assetId);
+        setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "cancelled", error: undefined } : entry)));
+        return;
+      }
+      await discardUpload(stop.assetId);
+      setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "failed", error: message } : entry)));
     }
   }
 
@@ -154,8 +181,12 @@ export function Uploader({
   }
 
   async function cancel(item: Item) {
-    stops.current.get(item.id)?.abort();
-    if (item.assetId) await call(`/api/uploads/${item.assetId}/abort`, { method: "POST" }).catch(() => undefined);
+    const stop = stops.current.get(item.id);
+    if (stop) {
+      stop.aborted = true;
+      stop.abort();
+      await discardUpload(stop.assetId ?? item.assetId);
+    }
     setItems((current) => current.map((entry) => (entry.id === item.id ? { ...entry, status: "cancelled" } : entry)));
   }
 
@@ -172,7 +203,7 @@ export function Uploader({
       )}
       {replaceMode && (
         <p className="panel-status">
-          The corrected file will replace the existing photo. Client favourites and album selections will stay linked to the same photo.
+          The corrected file will replace the existing photo. Client favourites and album selections stay linked to the same photo. A final photograph returns to needs review and is not approved again until someone includes it.
         </p>
       )}
       <div

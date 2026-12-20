@@ -70,11 +70,13 @@ export async function notifyClientPortal(input: {
 }
 
 export async function listClientPortalNotifications(clientId: string, limit = 50) {
-  const snapshot = await adminDb.collection("clientPortalNotifications").where("clientId", "==", clientId).get();
-  return snapshot.docs
-    .map((doc) => rowFrom(doc.id, doc.data()))
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, limit);
+  const snapshot = await adminDb
+    .collection("clientPortalNotifications")
+    .where("clientId", "==", clientId)
+    .orderBy("createdAt", "desc")
+    .limit(limit)
+    .get();
+  return snapshot.docs.map((doc) => rowFrom(doc.id, doc.data()));
 }
 
 export async function unreadClientPortalCount(clientId: string) {

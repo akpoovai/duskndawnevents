@@ -1,7 +1,8 @@
 import "server-only";
 
 import { adminDb } from "../firebase-admin";
-import { PlatformError, requireStaff } from "../platform";
+import { PlatformError, readJson, requireOwner, requireStaff } from "../platform";
+import { ClientRecordClearError, clientRecordClearPhrase, commitDeletes } from "./client-record-clear";
 
 export const CLIENT_RECORD_STATUSES = ["completed", "album_issued"] as const;
 export type ClientRecordStatus = (typeof CLIENT_RECORD_STATUSES)[number];
@@ -84,15 +85,26 @@ export async function saveClientRecordFromProfile(input: {
 }
 
 export async function clearClientRecords(request: Request) {
-  await requireStaff(request);
+  await requireOwner(request);
+  const body = await readJson(request);
+  const confirm = body && typeof body === "object" && typeof (body as { confirm?: unknown }).confirm === "string"
+    ? (body as { confirm: string }).confirm.trim()
+    : "";
   const snapshot = await adminDb.collection("clientRecords").get();
-  const docs = snapshot.docs;
-  for (let index = 0; index < docs.length; index += 400) {
-    const batch = adminDb.batch();
-    for (const doc of docs.slice(index, index + 400)) batch.delete(doc.ref);
-    await batch.commit();
+  if (confirm !== clientRecordClearPhrase(snapshot.size)) {
+    throw new PlatformError(400, "Type CLEAR and the current record count to clear every client record.");
   }
-  return { cleared: docs.length };
+  try {
+    const cleared = await commitDeletes(snapshot.docs, async (chunk) => {
+      const batch = adminDb.batch();
+      for (const doc of chunk) batch.delete(doc.ref);
+      await batch.commit();
+    });
+    return { cleared };
+  } catch (error) {
+    if (error instanceof ClientRecordClearError) throw new PlatformError(503, error.message);
+    throw error;
+  }
 }
 
 export async function updateClientRecord(request: Request, recordId: string, body: unknown) {

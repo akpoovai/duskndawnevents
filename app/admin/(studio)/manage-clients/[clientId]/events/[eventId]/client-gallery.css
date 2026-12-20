@@ -820,6 +820,38 @@
   }
 }
 
+.staff-assignment-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staff-assignment-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid #e4ddd2;
+}
+
+.staff-assignment-list p {
+  margin: 4px 0 0;
+}
+
+.staff-assignment-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.staff-assignment-form .panel-button {
+  justify-self: start;
+}
+
 @media (max-width: 720px) {
   .panel-main:has(.client-gallery) {
     padding-top: 20px;
