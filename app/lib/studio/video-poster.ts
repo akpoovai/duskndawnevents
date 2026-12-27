@@ -24,6 +24,8 @@ async function posterSource(request: Request, assetId: string) {
   const event = eventSnap.data() ?? {};
   if (session.role === "client" && event.clientId !== session.uid) throw new PlatformError(404, "Media was not found.");
   if (session.role === "client") {
+    const { assertClientGalleryNotExpired } = await import("./gallery-expiry");
+    assertClientGalleryNotExpired({ galleryExpiryDate: String(event.galleryExpiryDate ?? "") });
     assertClientGalleryUnlocked({ selectionsLocked: event.selectionsLocked === true });
   }
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();

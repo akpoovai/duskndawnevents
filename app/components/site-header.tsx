@@ -72,6 +72,9 @@ export function SiteHeader() {
 
   return (
     <header className={`site-header${open ? " is-open" : ""}${!onHome || stuck ? " is-stuck" : ""}`}>
+      {open ? (
+        <button type="button" className="site-menu-scrim" aria-label="Close menu" onClick={() => setOpen(false)} />
+      ) : null}
       <div className="header-bar">
         <DesktopNav items={navLeft} align="left" />
         <Link href="/" className="logo" aria-label={logo.alt}>

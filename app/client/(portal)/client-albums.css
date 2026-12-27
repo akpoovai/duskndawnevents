@@ -407,7 +407,17 @@
     padding-bottom: 56px;
   }
 
-  .client-albums-grid,
+  .client-albums-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    gap: 12px;
+  }
+
+  .client-album-card {
+    min-height: 0;
+    padding: 16px 14px;
+    gap: 12px;
+  }
+
   .client-albums-head,
   .client-albums .album-viewer-toolbar,
   .client-albums .album-review-buttons {

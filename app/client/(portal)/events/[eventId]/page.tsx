@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import { GalleryExpiredScreen } from "../../../../components/panel/gallery-expired-screen";
 import { GalleryLockedScreen } from "../../../../components/panel/gallery-locked-screen";
+import {
+  daysUntilGalleryExpiry,
+  formatGalleryExpiryLabel,
+  galleryExpiryStatus,
+} from "../../../../lib/studio/gallery-expiry-display";
 import { ClientDownloadPermissionBar } from "../../../../components/panel/download-permission-status";
 import { MediaGrid, type MediaRecord } from "../../../../components/panel/media-grid";
 import { usePortalContext } from "../../../../components/panel/portal";
@@ -60,6 +66,8 @@ export default function ClientGalleryPage() {
   const [designUrl, setDesignUrl] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const [expiredMeta, setExpiredMeta] = useState<{ name: string; galleryExpiryDate: string }>({ name: "", galleryExpiryDate: "" });
   const [lockedMeta, setLockedMeta] = useState<{ name: string; completedAt: number | null }>({ name: "", completedAt: null });
   const [confirmText, setConfirmText] = useState("");
   const [downloadStatus, setDownloadStatus] = useState("none");
@@ -102,11 +110,16 @@ export default function ClientGalleryPage() {
       setDownloadStatus(String((data as { downloadPermissionStatus?: string }).downloadPermissionStatus ?? "none"));
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : "";
-      if (msg.toLowerCase().includes("locked")) {
-        await showLockedGallery();
-        return;
-      }
-      throw reason;
+        if (msg.toLowerCase().includes("locked")) {
+          await showLockedGallery();
+          return;
+        }
+        if (msg.toLowerCase().includes("expired")) {
+          setExpired(true);
+          setExpiredMeta({ name: "", galleryExpiryDate: "" });
+          return;
+        }
+        throw reason;
     }
     await loadAlbum();
   }, [call, params.eventId, subGalleryId, showLockedGallery, loadAlbum]);
@@ -131,6 +144,11 @@ export default function ClientGalleryPage() {
         const msg = reason instanceof Error ? reason.message : "";
         if (msg.toLowerCase().includes("locked")) {
           await showLockedGallery();
+          return;
+        }
+        if (msg.toLowerCase().includes("expired")) {
+          setExpired(true);
+          setExpiredMeta({ name: "", galleryExpiryDate: "" });
           return;
         }
         setError(msg);
@@ -158,6 +176,13 @@ export default function ClientGalleryPage() {
     return base;
   }, [gallery, filter]);
 
+  if (expired) {
+    return (
+      <div className="client-event">
+        <GalleryExpiredScreen eventName={expiredMeta.name} galleryExpiryDate={expiredMeta.galleryExpiryDate} />
+      </div>
+    );
+  }
   if (locked) {
     return (
       <div className="client-event">
@@ -173,10 +198,12 @@ export default function ClientGalleryPage() {
     );
   }
   const { event } = gallery;
-  const photos = gallery.media.filter((item) => item.contentType.startsWith("image/"));
   const eventDate = formatDay(event.date);
   const eventLocation = event.location?.trim() ?? "";
   const eventMeta = [eventDate, eventLocation].filter(Boolean).join(" · ");
+  const expiryLabel = formatGalleryExpiryLabel(event.galleryExpiryDate);
+  const expiryStatus = galleryExpiryStatus(event.galleryExpiryDate);
+  const daysLeft = daysUntilGalleryExpiry(event.galleryExpiryDate);
 
   async function requestDownloadPermission() {
     setError("");
@@ -198,13 +225,21 @@ export default function ClientGalleryPage() {
       <header className="client-event-intro">
         <h1>{event.name}</h1>
         {eventMeta ? <p className="client-event-meta">{eventMeta}</p> : null}
+        {expiryLabel ? <p className="client-event-meta">Gallery access until {expiryLabel}</p> : null}
       </header>
+
+      {expiryStatus === "expiring_soon" && daysLeft !== null && (
+        <p className="client-event-expiry-warning" role="status">
+          Your gallery access ends in {daysLeft === 0 ? "less than a day" : `${daysLeft} day${daysLeft === 1 ? "" : "s"}`}. Please finish
+          your selections soon.
+        </p>
+      )}
 
       <div className="client-event-controls">
         {event.selectionEnabled && (
           <section className="client-event-summary" aria-label="Photo selection">
             <article>
-              <p>Selected photos</p>
+              <p>Album selections</p>
               <strong>
                 {gallery.selectedCount}
                 <span>/ {event.selectionLimit}</span>
@@ -373,7 +408,6 @@ export default function ClientGalleryPage() {
               await load();
             }}
             onSelect={async (assetId, selected) => {
-              if (!photos.some((item) => item.assetId === assetId)) return;
               try {
                 await call(`/api/client/events/${params.eventId}/selection`, {
                   method: "POST",
@@ -392,35 +426,31 @@ export default function ClientGalleryPage() {
       {confirm && (
         <div className="dialog">
           <div className="panel-card">
-            <h2>Complete this selection?</h2>
+            <h2>Submit final album selection?</h2>
             <p>
-              Your album and favourite selections will be submitted. You will not be able to view or change this gallery unless the studio reopens it.
+              Are you sure you want to submit your final album selection? Once submitted, you will no longer be able to change your
+              selections. Please review everything before continuing.
             </p>
-            <label className="panel-span">
-              Type <strong>COMPLETE SELECTION</strong> to confirm
-              <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" />
-            </label>
             <div className="client-event-dialog-actions">
               <button
                 className="panel-button"
                 type="button"
-                disabled={confirmText !== "COMPLETE SELECTION"}
                 onClick={async () => {
                   try {
                     await call(`/api/client/events/${params.eventId}/selection`, {
                       method: "POST",
-                      body: JSON.stringify({ action: "complete", confirmText }),
+                      body: JSON.stringify({ action: "complete", confirmed: true }),
                     });
                     setConfirm(false);
                     setConfirmText("");
                     setLocked(true);
-                    setMessage("Your selection has been submitted.");
+                    setMessage("Your final selection has been submitted.");
                   } catch (reason) {
                     setError(reason instanceof Error ? reason.message : "Could not submit the selection.");
                   }
                 }}
               >
-                Confirm &amp; submit selection
+                Confirm submission
               </button>
               <button
                 className="panel-button-quiet"
@@ -430,7 +460,7 @@ export default function ClientGalleryPage() {
                   setConfirmText("");
                 }}
               >
-                Keep editing
+                Cancel
               </button>
             </div>
           </div>

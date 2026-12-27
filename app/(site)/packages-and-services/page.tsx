@@ -1,14 +1,20 @@
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
+import { connection } from "next/server";
 import { serviceOfferings } from "../../content/services";
+import { publicCoverSrc, readCoverMap } from "../../lib/studio/site-covers";
+
+export const instant = false;
 
 export const metadata: Metadata = {
   title: "Packages & Services | Dusk & Dawn Events",
   description: "Wedding photography, cinematography, and celebration coverage by Dusk & Dawn Events.",
 };
 
-export default function PackagesAndServicesPage() {
+export default async function PackagesAndServicesPage() {
+  await connection();
+  const covers = await readCoverMap();
   return (
     <main className="inner-page services-page">
       <header className="services-intro">
@@ -22,9 +28,10 @@ export default function PackagesAndServicesPage() {
           <article className="services-card" key={service.slug}>
             <figure className="services-card-photo">
               <Image
-                src={service.image.src}
+                src={publicCoverSrc(`package-${service.slug}`, service.image.src, covers)}
                 alt={service.image.alt}
                 fill
+                unoptimized={publicCoverSrc(`package-${service.slug}`, service.image.src, covers).startsWith("/api/")}
                 quality={90}
                 sizes="(max-width: 640px) 92vw, (max-width: 900px) 46vw, 32vw"
                 style={{ objectFit: "cover", objectPosition: service.image.position ?? "center center" }}

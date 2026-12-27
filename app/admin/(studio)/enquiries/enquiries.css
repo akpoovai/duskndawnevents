@@ -46,7 +46,6 @@
   margin: 0;
   color: #202321;
   font-family: var(--font-display), "Times New Roman", serif;
-  font-size: clamp(2.7rem, 5vw, 4rem);
   font-weight: 500;
   letter-spacing: -0.035em;
   line-height: 0.92;
@@ -284,6 +283,43 @@
 .enquiry-status--quotation_sent { background: #f6ebe6; color: #7a4e3e; }
 .enquiry-status--closed_lost,
 .enquiry-status--closed { background: #f5f2ec; color: #8a8178; }
+
+.enquiry-verify-cell {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.enquiry-verify {
+  min-height: 32px;
+  border: 1px solid rgba(32, 35, 33, 0.16);
+  border-radius: 2px;
+  padding: 0 10px;
+  background: #fff;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.enquiry-verify:hover:not(:disabled) {
+  border-color: #202321;
+}
+
+.enquiry-verify:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.enquiry-verified {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: #2e7d32;
+}
 
 .enquiry-empty,
 .enquiry-error,

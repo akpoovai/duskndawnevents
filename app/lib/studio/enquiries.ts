@@ -48,6 +48,14 @@ function normalizeStatus(value: unknown): (typeof ENQUIRY_STATUSES)[number] {
     : "new";
 }
 
+function timestampMs(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value && typeof value === "object" && "toMillis" in value && typeof (value as { toMillis: () => number }).toMillis === "function") {
+    return (value as { toMillis: () => number }).toMillis();
+  }
+  return Number(value ?? 0);
+}
+
 function enquiryFrom(id: string, data: FirebaseFirestore.DocumentData): EnquiryRecord {
   return {
     id,
@@ -69,28 +77,38 @@ function enquiryFrom(id: string, data: FirebaseFirestore.DocumentData): EnquiryR
     videography: String(data.videography ?? ""),
     packageInterest: String(data.packageInterest ?? ""),
     services: String(data.services ?? ""),
-    createdAt: Number(data.createdAt ?? 0),
-    updatedAt: Number(data.updatedAt ?? 0),
+    createdAt: timestampMs(data.createdAt),
+    updatedAt: timestampMs(data.updatedAt),
     convertedClientId: data.convertedClientId ? String(data.convertedClientId) : null,
     convertedEventId: data.convertedEventId ? String(data.convertedEventId) : null,
   };
 }
 
 export async function listEnquiries(status?: string, search?: string) {
-  let rows: EnquiryRecord[];
-  if (status && ENQUIRY_STATUSES.includes(status as (typeof ENQUIRY_STATUSES)[number])) {
-    const snapshot = await adminDb.collection("enquiries").where("status", "==", status).get();
-    rows = snapshot.docs.map((doc) => enquiryFrom(doc.id, doc.data()));
-  } else {
-    const snapshot = await adminDb.collection("enquiries").get();
-    rows = snapshot.docs.map((doc) => enquiryFrom(doc.id, doc.data()));
-  }
+  const snapshot = await adminDb.collection("enquiries").get();
+  let rows = snapshot.docs.map((doc) => enquiryFrom(doc.id, doc.data()));
   rows.sort((a, b) => b.createdAt - a.createdAt);
+
+  const filterStatus = status && status !== "all" ? status : "";
+  if (filterStatus) {
+    const target =
+      filterStatus === "pending"
+        ? "new"
+        : filterStatus === "quotation_sent"
+          ? "follow_up"
+          : filterStatus === "closed"
+            ? "closed_lost"
+            : (filterStatus as (typeof ENQUIRY_STATUSES)[number]);
+    if (ENQUIRY_STATUSES.includes(target) || filterStatus === "quotation_sent" || filterStatus === "closed") {
+      rows = rows.filter((row) => row.status === target);
+    }
+  }
+
   const needle = (search ?? "").trim().toLowerCase();
   if (!needle) return rows.slice(0, 200);
   return rows
     .filter((row) =>
-      `${row.name} ${row.email} ${row.phone} ${row.eventType} ${row.servicesInterestedIn} ${row.sourceService} ${row.message}`
+      `${row.name} ${row.email} ${row.phone} ${row.eventType} ${row.eventDate} ${row.venue} ${row.location} ${row.servicesInterestedIn} ${row.sourceService} ${row.message}`
         .toLowerCase()
         .includes(needle),
     )
@@ -103,8 +121,13 @@ export async function getEnquiry(enquiryId: string) {
   return enquiryFrom(enquiryId, snap.data() ?? {});
 }
 
+async function confirmedEnquiryId(enquiryId: string) {
+  const snap = await adminDb.collection("enquiries").doc(enquiryId).get();
+  return snap.exists ? enquiryId : null;
+}
+
 export async function createEnquiry(body: Record<string, unknown>, sourceKey: string | null) {
-  if (honeypotFilled(body.company)) {
+  if (publicHoneypotTriggered(body)) {
     if (sourceKey) await reserveEnquirySource(enquiryDigest(`source:${sourceKey}`));
     console.info("Enquiry submission spam");
     return { status: "accepted" as const };
@@ -113,10 +136,13 @@ export async function createEnquiry(body: Record<string, unknown>, sourceKey: st
   const contentHash = enquiryDigest(
     [input.email, input.phoneDigits, input.eventType, input.servicesInterestedIn, input.venue, input.eventDate, input.message].join("\n"),
   );
+  const enquiryId = contentHash.slice(0, 32);
   const emailHash = enquiryDigest(`email:${input.email}`);
   const emailGuard = await reserveEnquiryEmail(emailHash, contentHash);
-  if (emailGuard === "duplicate") return { status: "accepted" as const };
-  if (emailGuard === "limited") {
+  if (emailGuard === "duplicate") {
+    const existingId = await confirmedEnquiryId(enquiryId);
+    if (existingId) return { status: "accepted" as const, id: existingId };
+  } else if (emailGuard === "limited") {
     console.info("Enquiry submission limited");
     return { status: "limited" as const };
   }
@@ -153,12 +179,21 @@ export async function createEnquiry(body: Record<string, unknown>, sourceKey: st
     convertedClientId: null,
     convertedEventId: null,
   };
-  try {
-    await adminDb.collection("enquiries").add(record);
-  } catch (error) {
+  const enquiryRef = adminDb.collection("enquiries").doc(enquiryId);
+  const stored = await adminDb.runTransaction(async (transaction) => {
+    const existing = await transaction.get(enquiryRef);
+    if (existing.exists) return false;
+    transaction.set(enquiryRef, { ...record, contentHash });
+    return true;
+  });
+  if (!stored) {
     await releaseEnquiryEmail(emailHash, contentHash);
-    throw error;
+    const existingId = await confirmedEnquiryId(enquiryId);
+    if (!existingId) throw new Error("Enquiry was not stored.");
+    return { status: "accepted" as const, id: existingId };
   }
+  const confirmedId = await confirmedEnquiryId(enquiryId);
+  if (!confirmedId) throw new Error("Enquiry was not stored.");
   try {
     const safe = {
       name: escapeHtml(input.name),
@@ -183,7 +218,7 @@ export async function createEnquiry(body: Record<string, unknown>, sourceKey: st
   } catch (error) {
     console.error("Enquiry notification failed", error instanceof Error ? error.name : "Error");
   }
-  return { status: "accepted" as const };
+  return { status: "accepted" as const, id: confirmedId };
 }
 
 function enquiryInput(body: Record<string, unknown>) {
@@ -216,9 +251,10 @@ function enquiryInput(body: Record<string, unknown>) {
   return { name, email, phone, phoneDigits, eventType, servicesInterestedIn, venue, message, eventDate, sourceService };
 }
 
-function honeypotFilled(value: unknown) {
-  if (typeof value === "string") return value.trim().length > 0;
-  return value != null;
+/** Only our dedicated off-screen field counts; ignore injected third-party `company` fields. */
+function publicHoneypotTriggered(body: Record<string, unknown>) {
+  const honeypot = body.hp_leave_blank;
+  return typeof honeypot === "string" && honeypot.trim().length > 0;
 }
 
 function plainText(value: unknown, max: number, multiline = false) {

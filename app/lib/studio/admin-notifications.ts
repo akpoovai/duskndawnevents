@@ -39,8 +39,12 @@ export async function notifySelectionCompleted(input: {
   clientId: string;
   clientName: string;
   eventName: string;
+  brideName?: string;
+  groomName?: string;
   completedAt: number;
   albumCount: number;
+  selectedPhotoCount?: number;
+  selectedVideoCount?: number;
   favouriteCount: number;
 }) {
   const dedupeKey = `selection-complete:${input.eventId}:${input.completedAt}`;
@@ -50,12 +54,16 @@ export async function notifySelectionCompleted(input: {
     .limit(1)
     .get();
   if (!existing.empty) return;
+  const couple = [input.brideName, input.groomName].filter(Boolean).join(" & ");
+  const displayName = couple || input.clientName;
+  const photoCount = Number(input.selectedPhotoCount ?? input.albumCount);
+  const videoCount = Number(input.selectedVideoCount ?? 0);
   await adminDb.collection("adminNotifications").add({
     type: "reminder",
     reminderId: input.eventId,
     dedupeKey,
-    title: "Selection completed",
-    message: `${input.clientName} finished selections for “${input.eventName}” · ${input.albumCount} album · ${input.favouriteCount} favourites · ${new Date(input.completedAt).toLocaleString()}`,
+    title: "Selection submitted",
+    message: `${displayName} finished selections for “${input.eventName}” · ${photoCount} photo${photoCount === 1 ? "" : "s"} · ${videoCount} video${videoCount === 1 ? "" : "s"} · ${input.favouriteCount} favourites · ${new Date(input.completedAt).toLocaleString()}`,
     date: "",
     notifyAt: input.completedAt,
     read: false,

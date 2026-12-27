@@ -6,8 +6,9 @@ export async function GET(request: Request) {
   return handlePlatform(async () => {
     await requireStaffSession(request);
     const url = new URL(request.url);
-    const status = url.searchParams.get("status") ?? undefined;
+    const statusRaw = url.searchParams.get("status");
+    const status = statusRaw && statusRaw !== "all" ? statusRaw : undefined;
     const search = url.searchParams.get("q") ?? undefined;
-    return listEnquiries(status || undefined, search || undefined);
+    return listEnquiries(status, search || undefined);
   });
 }

@@ -240,18 +240,27 @@
   outline-offset: 3px;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 1023px) {
   .client-gallery-grid,
   .client-home-skeleton {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr));
+    gap: clamp(10px, 2vw, 16px);
   }
 
+  .client-gallery-card {
+    min-height: 0;
+    padding: 24px 20px;
+  }
+
+  .panel .client-home h1 {
+    font-size: clamp(1.85rem, 4.5vw, 2.35rem);
+    font-weight: 700;
+  }
+}
+
+@media (max-width: 720px) {
   .client-home {
-    gap: 48px;
-  }
-
-  .client-portal .panel-main:has(.client-home) {
-    padding-top: 36px;
+    gap: 32px;
   }
 }
 

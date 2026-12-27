@@ -15,6 +15,7 @@ const links = [
   ["Client Records", "/admin/client-records", "records"],
   ["Enquiries", "/admin/enquiries", "enquiries"],
   ["Packages", "/admin/packages", "packages"],
+  ["Portfolio Management", "/admin/portfolio-management", "portfolio"],
   ["Albums", "/admin/albums", "albums"],
 ] as const;
 
@@ -80,6 +81,14 @@ function NavIcon({ name }: { name: (typeof links)[number][2] }) {
       </svg>
     );
   }
+  if (name === "portfolio") {
+    return (
+      <svg {...props}>
+        <rect x="4" y="5" width="16" height="14" />
+        <path d="m4 15 4.5-4.5 3.5 3.5 2.5-2.5L20 16" />
+      </svg>
+    );
+  }
   return (
     <svg {...props}>
       <rect x="4" y="4" width="7" height="16" />
@@ -100,6 +109,8 @@ function Frame({ children }: { children: React.ReactNode }) {
   const [galleryAlerts, setGalleryAlerts] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const [logoutError, setLogoutError] = useState("");
+  const [navOpen, setNavOpen] = useState(false);
+  const [compactNav, setCompactNav] = useState(false);
   const loadedSessionRef = useRef("");
 
   useEffect(() => {
@@ -131,6 +142,34 @@ function Frame({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("pageshow", onPageShow);
   }, []);
 
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 1023px)");
+    const sync = () => setCompactNav(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    setNavOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    document.body.style.overflow = navOpen ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [navOpen]);
+
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNavOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navOpen]);
+
   async function logOut() {
     if (leaving) return;
     setLeaving(true);
@@ -157,25 +196,76 @@ function Frame({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const nav = (
+    <nav className="panel-nav" aria-label="Studio">
+      {links.map(([label, href, icon]) => (
+        <Link
+          key={href}
+          href={href}
+          aria-current={pathname === href ? "page" : undefined}
+          onClick={() => setNavOpen(false)}
+        >
+          <NavIcon name={icon} />
+          <span>{label}</span>
+          {href === "/admin/manage-clients" && galleryAlerts > 0 && <span className="nav-badge" aria-hidden />}
+        </Link>
+      ))}
+      {portal.session.role === "owner" && (
+        <Link
+          href="/admin/notification-settings"
+          aria-current={pathname === "/admin/notification-settings" ? "page" : undefined}
+          onClick={() => setNavOpen(false)}
+        >
+          <NavIcon name="records" />
+          <span>Notifications</span>
+        </Link>
+      )}
+    </nav>
+  );
+
   return (
-    <div className="panel panel-shell">
-      <aside className="panel-side">
-        <Link className="panel-brand" href="/admin/create-gallery">
+    <div className={`panel panel-shell${navOpen ? " is-nav-open" : ""}`}>
+      <header className="panel-mobile-bar safe-x">
+        <button
+          type="button"
+          className="panel-menu-toggle"
+          aria-expanded={navOpen}
+          aria-controls="panel-studio-drawer"
+          aria-label={navOpen ? "Close studio menu" : "Open studio menu"}
+          onClick={() => setNavOpen((value) => !value)}
+        >
+          <span />
+          <span />
+          <span />
+        </button>
+        <Link className="panel-mobile-brand" href="/admin/create-gallery" onClick={() => setNavOpen(false)}>
           Dusk & Dawn Events
         </Link>
-        <nav className="panel-nav" aria-label="Studio">
-          {links.map(([label, href, icon]) => (
-            <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined}>
-              <NavIcon name={icon} />
-              <span>{label}</span>
-              {href === "/admin/manage-clients" && galleryAlerts > 0 && <span className="nav-badge" aria-hidden />}
-            </Link>
-          ))}
-        </nav>
-        <button type="button" onClick={logOut} disabled={leaving}>Log out</button>
+        <AdminNotificationBell />
+      </header>
+      {navOpen ? (
+        <button type="button" className="panel-drawer-scrim" aria-label="Close menu" onClick={() => setNavOpen(false)} />
+      ) : null}
+      <aside
+        id="panel-studio-drawer"
+        className="panel-side"
+        aria-hidden={compactNav && !navOpen ? true : undefined}
+      >
+        <div className="panel-side-head">
+          <Link className="panel-brand" href="/admin/create-gallery" onClick={() => setNavOpen(false)}>
+            Dusk & Dawn Events
+          </Link>
+          <button type="button" className="panel-side-close" aria-label="Close menu" onClick={() => setNavOpen(false)}>
+            ×
+          </button>
+        </div>
+        {nav}
+        <button type="button" onClick={logOut} disabled={leaving}>
+          Log out
+        </button>
       </aside>
       <div className="panel-main">
-        <div className="panel-topbar">
+        <div className="panel-topbar panel-topbar--desktop">
           <AdminNotificationBell />
         </div>
         {logoutError ? <p className="panel-error" role="alert">{logoutError}</p> : null}

@@ -10,13 +10,21 @@
   color: #202321;
 }
 
+.client-mobile-bar {
+  display: none;
+}
+
+.client-drawer {
+  display: none;
+}
+
 .client-portal .client-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  min-height: 84px;
-  padding: 16px clamp(24px, 4vw, 56px);
+  gap: clamp(12px, 3vw, 24px);
+  min-height: 0;
+  padding: 14px clamp(16px, 3.5vw, 56px);
   border-bottom: 1px solid #e5ded4;
   background: #f5f2ec;
 }
@@ -24,9 +32,10 @@
 .client-portal .panel-brand {
   display: grid;
   gap: 6px;
+  min-width: 0;
   color: #202321;
   font-family: var(--font-display), "Times New Roman", serif;
-  font-size: 1.7rem;
+  font-size: clamp(1.35rem, 3.5vw, 1.7rem);
   font-weight: 500;
   letter-spacing: 0.01em;
   line-height: 0.95;
@@ -44,14 +53,40 @@
   text-transform: uppercase;
 }
 
+.client-mobile-brand {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  color: #202321;
+  font-family: var(--font-display), "Times New Roman", serif;
+  font-size: clamp(1.05rem, 4vw, 1.2rem);
+  font-weight: 500;
+  line-height: 1.05;
+  text-align: center;
+  text-decoration: none;
+}
+
+.client-mobile-brand span {
+  color: #77736c;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
 .client-top-tools {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 22px;
+  justify-content: flex-end;
+  gap: clamp(8px, 2vw, 22px);
 }
 
 .client-portal .client-nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -76,7 +111,7 @@
 }
 
 .client-portal .client-logout {
-  height: 40px;
+  min-height: 44px;
   border: 1px solid #e5ded4;
   border-radius: 2px;
   padding: 0 16px;
@@ -95,24 +130,109 @@
   color: #202321;
 }
 
-@media (max-width: 760px) {
-  .client-portal .client-top {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 14px;
-    min-height: 0;
-    padding-top: 18px;
-    padding-bottom: 14px;
-  }
+.client-logout--drawer {
+  width: 100%;
+  margin-top: auto;
+}
 
-  .client-top-tools {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+.client-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.client-drawer-kicker {
+  margin: 0;
+  color: #b69a78;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.client-drawer-nav {
+  display: grid;
+  gap: 4px;
+}
+
+.client-drawer-nav a {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 2px;
+  color: #d9d4cc;
+  font-size: 0.95rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.client-drawer-nav a:hover {
+  background: rgba(245, 242, 236, 0.06);
+  color: #f5f2ec;
+}
+
+.client-drawer-nav a[aria-current="page"] {
+  background: rgba(182, 154, 120, 0.16);
+  box-shadow: inset 2px 0 0 #b69a78;
+  color: #f5f2ec;
+}
+
+@media (max-width: 1023px) {
+  .client-mobile-bar {
+    position: sticky;
+    top: 0;
+    z-index: 55;
+    display: flex;
     align-items: center;
-    gap: 8px 12px;
+    gap: 10px;
+    min-height: calc(52px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e5ded4;
+    background: rgba(245, 242, 236, 0.97);
+    backdrop-filter: blur(8px);
   }
 
-  .client-portal .client-nav {
-    grid-column: 1 / -1;
+  .client-portal .client-top {
+    display: none;
+  }
+
+  .client-drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 70;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(18rem, 88vw);
+    max-width: 100%;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+    background: #202321;
+    color: #f5f2ec;
+    overflow: auto;
+    overscroll-behavior: contain;
+    transform: translateX(-105%);
+    transition: transform 220ms ease;
+    box-shadow: 8px 0 32px rgba(0, 0, 0, 0.18);
+  }
+
+  .client-portal.is-nav-open .client-drawer {
+    transform: translateX(0);
+  }
+
+  .client-portal .panel-main {
+    padding-top: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .client-drawer,
+  .panel-menu-toggle span {
+    transition: none;
   }
 }

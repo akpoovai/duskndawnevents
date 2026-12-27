@@ -43,6 +43,8 @@ export async function createDownloadJob(input: { eventId: string; clientId: stri
   if (!eventSnap.exists) throw new ForbiddenError("Event was not found.");
   const event = eventFrom(input.eventId, eventSnap.data() ?? {});
   if (event.clientId !== input.clientId) throw new ForbiddenError("Event was not found.");
+  const { assertClientGalleryNotExpired } = await import("./gallery-expiry");
+  assertClientGalleryNotExpired(event);
   assertClientGalleryUnlocked(event);
   if (!clientDownloadPermitted(event)) {
     throw new ForbiddenError("Download permission has not been approved for this gallery.");

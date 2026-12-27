@@ -165,7 +165,7 @@
 
 @media (max-width: 480px) {
   .client-login {
-    padding: 32px 20px;
+    padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
   }
 
   .client-login-card {

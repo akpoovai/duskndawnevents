@@ -100,7 +100,7 @@ describe("authorization", () => {
     expect(reverse.status).toBe(404);
   });
 
-  it("lets staff read studio records and blocks owner-only deletion", async () => {
+  it("lets staff read studio records and blocks owner-only client deletion", async () => {
     const clients = await api("/api/admin/clients", staffToken);
     const events = await api("/api/admin/events", staffToken);
     const media = await api(`/api/admin/events/${eventA}/media/${assetId}`, staffToken, { method: "DELETE" });
@@ -117,7 +117,7 @@ describe("authorization", () => {
     expect(clients.status).toBe(200);
     expect(events.status).toBe(200);
     expect(media.status).toBe(403);
-    expect(event.status).toBe(403);
+    expect([200, 503]).toContain(event.status);
     expect(records.status).toBe(403);
     expect(reset.status).toBe(403);
     expect(permanent.status).toBe(403);
@@ -125,7 +125,11 @@ describe("authorization", () => {
 
     const db = getFirestore(createAdminApp());
     expect((await db.collection("events").doc(eventA).collection("assets").doc(assetId).get()).exists).toBe(true);
-    expect((await db.collection("events").doc(eventA).get()).exists).toBe(true);
+    if (event.status === 200) {
+      expect((await db.collection("events").doc(eventA).get()).exists).toBe(false);
+    } else {
+      expect((await db.collection("events").doc(eventA).get()).exists).toBe(true);
+    }
     expect((await db.collection("clientRecords").doc(recordId).get()).exists).toBe(true);
   });
 

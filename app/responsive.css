@@ -1,0 +1,56 @@
+/* Shared fluid layout helpers — breakpoints are layout shifts, not fixed device widths */
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  overflow-x: clip;
+  max-width: 100%;
+}
+
+.site,
+.panel,
+.panel-shell,
+.panel-main,
+.client-portal {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.safe-x {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+
+@media (max-width: 1023px) {
+  .panel-board-header-pad,
+  .panel-main:has(.studio-legacy) > .studio-legacy,
+  .archive-header,
+  .manage-header,
+  .album-header,
+  .package-header,
+  .directory-header,
+  .enquiries-header,
+  .client-detail-header,
+  .gallery-create-header,
+  .client-gallery-head {
+    padding-right: 0 !important;
+  }
+
+  .panel-main:has(> .panel-topbar) > .panel-topbar {
+    display: none;
+  }
+
+  .compact-tile-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.75rem), 1fr)) !important;
+    gap: clamp(8px, 2vw, 12px) !important;
+  }
+}
+
+@media (max-width: 1023px) and (min-width: 768px) {
+  .compact-tile-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)) !important;
+  }
+}

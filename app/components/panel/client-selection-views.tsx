@@ -100,11 +100,15 @@ export function ClientAlbumSelectionsView({
   items,
   call,
   submitted = false,
+  onDownloadZip,
+  downloadZipBusy = false,
 }: {
   stats: SelectionStats;
   items: MediaRecord[];
   call: Call;
   submitted?: boolean;
+  onDownloadZip?: () => Promise<void>;
+  downloadZipBusy?: boolean;
 }) {
   const reached = stats.selectionCount > 0 && stats.selectionRemaining <= 0;
   const note = items.length === 0
@@ -120,8 +124,10 @@ export function ClientAlbumSelectionsView({
     <section className="client-gallery-card" aria-label="Album Picks">
       <header className="client-gallery-card-head">
         <div>
-          <h2>Album Picks</h2>
-          <p>Photographs the client has chosen for the album.</p>
+          <h2>Selected photos</h2>
+          <p>
+            {stats.selectionCount} photograph{stats.selectionCount === 1 ? "" : "s"} chosen for the album in this gallery.
+          </p>
         </div>
         <SelectionProgress
           count={stats.selectionCount}
@@ -129,6 +135,16 @@ export function ClientAlbumSelectionsView({
           remaining={stats.selectionRemaining}
           complete={submitted || reached}
         />
+        {onDownloadZip ? (
+          <button
+            type="button"
+            className="panel-button selection-zip-button"
+            disabled={downloadZipBusy || stats.selectionCount === 0}
+            onClick={() => void onDownloadZip()}
+          >
+            {downloadZipBusy ? "Preparing ZIP…" : "Download selected photos (ZIP)"}
+          </button>
+        ) : null}
       </header>
       {note ? <p className="client-gallery-note">{note}</p> : null}
       {items.length === 0 ? (

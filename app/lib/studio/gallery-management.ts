@@ -2,7 +2,7 @@ import "server-only";
 
 import { adminDb } from "../firebase-admin";
 import { ForbiddenError } from "../auth-server";
-import { clientDownloadPermitted, eventFrom, listEvents, ownedEvent, PlatformError, requireOwner, requireStaff, type StudioEvent } from "../platform";
+import { clientDownloadPermitted, eventFrom, listEvents, ownedEvent, PlatformError, requireStaff, type StudioEvent } from "../platform";
 import { markSelectionCompletionNotificationRead } from "./admin-notifications";
 import { notifyClientPortal } from "./client-portal-notifications";
 import { logActivity } from "./activity";
@@ -20,7 +20,7 @@ async function favouriteIds(eventId: string) {
   return new Set(snapshot.docs.map((doc) => doc.id));
 }
 
-async function requireClientEvent(clientId: string, eventId: string) {
+export async function requireClientEvent(clientId: string, eventId: string) {
   const snap = await adminDb.collection("events").doc(eventId).get();
   if (!snap.exists) throw new PlatformError(404, "Event was not found.");
   if (String(snap.data()?.clientId ?? "") !== clientId) throw new PlatformError(404, "Event was not found.");
@@ -31,6 +31,7 @@ export async function listManageClientsEnhanced(request: Request) {
   await requireStaff(request);
   const url = new URL(request.url);
   const statusFilter = url.searchParams.get("status");
+  const view = url.searchParams.get("view") === "archived" ? "archived" : "active";
   const clients = await adminDb.collection("clients").get();
   const events = await listEvents();
   const rows = await Promise.all(
@@ -38,7 +39,12 @@ export async function listManageClientsEnhanced(request: Request) {
       const id = doc.id;
       const data = doc.data();
       const galleryStatus = data.galleryStatus === "album_issued" ? "album_issued" : "ongoing_selection";
-      const clientEvents = events.filter((event) => event.clientId === id && event.status !== "cancelled" && !event.archived);
+      const clientEvents = events.filter(
+        (event) =>
+          event.clientId === id &&
+          event.status !== "cancelled" &&
+          (view === "archived" ? event.archived : !event.archived),
+      );
       const selectionTotal = clientEvents.reduce((sum, event) => sum + event.selectionCount, 0);
       const unseenGalleryCompletions = clientEvents.filter(
         (event) => event.selectionsLocked && !event.selectionCompletionAckAt,
@@ -59,15 +65,19 @@ export async function listManageClientsEnhanced(request: Request) {
         unseenCompletion,
         unseenGalleryCompletions,
         pendingDownload,
+        selectionSubmitted: clientEvents.some((event) => event.selectionsLocked && Boolean(event.selectionCompletedAt)),
+        manageArchived: view === "archived",
       };
     }),
   );
   const unseenTotal = rows.reduce((sum, row) => sum + row.unseenGalleryCompletions, 0);
   return {
     clients: rows
+      .filter((row) => row.eventCount > 0)
       .filter((row) => !statusFilter || statusFilter === "all" || row.galleryStatus === statusFilter)
       .sort((a, b) => a.name.localeCompare(b.name)),
     unseenCompletions: unseenTotal,
+    view,
   };
 }
 
@@ -127,6 +137,9 @@ export async function getGalleryWorkspace(request: Request, clientId: string, ev
       galleryReopenedAt: event.galleryReopenedAt,
       galleryReopenReason: event.galleryReopenReason,
       galleryReopenedBy: event.galleryReopenedBy,
+      galleryReadyAt: event.galleryReadyAt,
+      mediaCount: event.mediaCount,
+      galleryExpiryDate: event.galleryExpiryDate,
     },
     selectedMedia,
     favouriteMedia,
@@ -152,9 +165,13 @@ export async function patchGallerySettings(request: Request, clientId: string, e
 
   const hasFavourite = record.favouriteLimit !== undefined && record.favouriteLimit !== null;
   const hasSelection = record.selectionLimit !== undefined && record.selectionLimit !== null;
-  if (!hasFavourite && !hasSelection) {
-    throw new PlatformError(400, "Provide a favourite limit or album selection limit to save.");
+  const hasExpiry = record.galleryExpiryDate !== undefined;
+  if (!hasFavourite && !hasSelection && !hasExpiry) {
+    throw new PlatformError(400, "Provide a limit or gallery expiry date to save.");
   }
+
+  const eventSnap = await adminDb.collection("events").doc(eventId).get();
+  const event = eventFrom(eventId, eventSnap.data() ?? {});
 
   const patch: Record<string, unknown> = { updatedAt: Date.now() };
 
@@ -180,7 +197,35 @@ export async function patchGallerySettings(request: Request, clientId: string, e
     patch.favouriteCount = favourites.size;
   }
 
+  let nextExpiry = event.galleryExpiryDate;
+  if (hasExpiry) {
+    if (record.galleryExpiryDate === null || record.galleryExpiryDate === "") {
+      nextExpiry = "";
+      patch.galleryExpiryDate = "";
+    } else if (typeof record.galleryExpiryDate === "string") {
+      const trimmed = record.galleryExpiryDate.trim();
+      if (trimmed && !/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        throw new PlatformError(400, "Gallery expiry must be a valid calendar date.");
+      }
+      nextExpiry = trimmed;
+      patch.galleryExpiryDate = trimmed;
+    } else {
+      throw new PlatformError(400, "Gallery expiry must be a date string or empty.");
+    }
+  }
+
   await adminDb.collection("events").doc(eventId).update(patch);
+  if (hasExpiry && event.galleryExpiryDate !== nextExpiry) {
+    const { scheduleGalleryNotification, notifyGalleryExpiryUpdated } = await import("./gallery-event-notifications");
+    scheduleGalleryNotification(async () => {
+      await notifyGalleryExpiryUpdated({
+        clientId,
+        eventId,
+        previousExpiry: event.galleryExpiryDate,
+        nextExpiry,
+      });
+    });
+  }
   return getGalleryWorkspace(request, clientId, eventId);
 }
 
@@ -222,6 +267,10 @@ export async function clientRequestDownload(request: Request, eventId: string, c
     actorUid: clientId,
     actorRole: "client",
   });
+  const { scheduleGalleryNotification, notifyDownloadRequestedEmailWhatsApp } = await import("./gallery-event-notifications");
+  scheduleGalleryNotification(() =>
+    notifyDownloadRequestedEmailWhatsApp({ clientId, eventId, requestedAt: now }),
+  );
   return { downloadPermissionStatus: "pending" as const, downloadRequestAt: now };
 }
 
@@ -231,7 +280,7 @@ export async function staffResolveDownload(
   eventId: string,
   decision: "approve" | "reject",
 ) {
-  const staff = await requireOwner(request);
+  const staff = await requireStaff(request);
   await ownedEvent(request, eventId);
   const event = await requireClientEvent(clientId, eventId);
   if (event.downloadPermissionStatus !== "pending") {

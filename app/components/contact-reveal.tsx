@@ -29,6 +29,7 @@ export function ContactReveal({
       { threshold: 0.14, rootMargin: "0px 0px -6% 0px" },
     );
 
+    node.classList.add("is-ready");
     observer.observe(node);
     return () => observer.disconnect();
   }, []);

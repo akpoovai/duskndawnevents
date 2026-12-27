@@ -51,6 +51,14 @@ export default function ClientRecordsPage() {
   const [typedConfirm, setTypedConfirm] = useState("");
   const [clearing, setClearing] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const [recordDeleteId, setRecordDeleteId] = useState<string | null>(null);
+  const [recordDeleteInfo, setRecordDeleteInfo] = useState<{
+    clientName: string;
+    linkedClientExists: boolean;
+    linkedGalleryCount: number;
+  } | null>(null);
+  const [recordDeleteBusy, setRecordDeleteBusy] = useState(false);
+  const [recordDeleteLoading, setRecordDeleteLoading] = useState(false);
 
   async function load(search = query) {
     const data = await call(`/api/admin/client-records?q=${encodeURIComponent(search)}`);
@@ -205,8 +213,114 @@ export default function ClientRecordsPage() {
               <span className={row.status === "album_issued" ? "archive-status archive-status--issued" : "archive-status"}>
                 {STATUS_LABEL[row.status] ?? row.status}
               </span>
+              {session?.role === "owner" || session?.role === "staff" ? (
+                <button
+                  type="button"
+                  className="archive-record-delete"
+                  aria-label={`Delete record for ${row.clientName || "client"}`}
+                  disabled={recordDeleteBusy}
+                  onClick={() => {
+                    setError("");
+                    setNotice("");
+                    setRecordDeleteId(row.id);
+                    setRecordDeleteInfo(null);
+                    setRecordDeleteLoading(true);
+                    call(`/api/admin/client-records/${row.id}`)
+                      .then((data) => {
+                        const payload = data as {
+                          clientName?: string;
+                          linkedClientExists?: boolean;
+                          linkedGalleryCount?: number;
+                        };
+                        setRecordDeleteInfo({
+                          clientName: String(payload.clientName ?? row.clientName ?? ""),
+                          linkedClientExists: Boolean(payload.linkedClientExists),
+                          linkedGalleryCount: Number(payload.linkedGalleryCount ?? 0),
+                        });
+                      })
+                      .catch((reason) => {
+                        setRecordDeleteId(null);
+                        setError(reason instanceof Error ? reason.message : "Could not load this record.");
+                      })
+                      .finally(() => setRecordDeleteLoading(false));
+                  }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+                    <path d="M4 7h16" />
+                    <path d="M9 7V5h6v2" />
+                    <path d="M6 7l1 14h10l1-14" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                  </svg>
+                </button>
+              ) : null}
             </article>
           ))}
+        </div>
+      ) : null}
+
+      {recordDeleteId ? (
+        <div className="dialog archive-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-record-title">
+          <div className="panel-card panel-card--danger">
+            <h2 id="delete-record-title">Permanently delete client record?</h2>
+            {recordDeleteLoading || !recordDeleteInfo ? (
+              <p>Loading record details…</p>
+            ) : (
+              <>
+                <p>
+                  This permanently removes the saved Client Records entry for <strong>{recordDeleteInfo.clientName || "this client"}</strong>.
+                  It does not delete photos, galleries, or portal logins on its own.
+                </p>
+                {recordDeleteInfo.linkedClientExists ? (
+                  <p role="note">
+                    This record is linked to an active client account
+                    {recordDeleteInfo.linkedGalleryCount > 0
+                      ? ` with ${recordDeleteInfo.linkedGalleryCount} existing gallery${recordDeleteInfo.linkedGalleryCount === 1 ? "" : "ies"}`
+                      : ""}
+                    . Those galleries and the client login will remain until you remove them separately from Manage Clients.
+                  </p>
+                ) : null}
+              </>
+            )}
+            <div className="archive-dialog-actions">
+              <button
+                className="archive-clear"
+                type="button"
+                disabled={recordDeleteBusy || recordDeleteLoading || !recordDeleteInfo}
+                onClick={() => {
+                  if (!recordDeleteId) return;
+                  setRecordDeleteBusy(true);
+                  setError("");
+                  call(`/api/admin/client-records/${recordDeleteId}`, { method: "DELETE" })
+                    .then(async () => {
+                      setRecordDeleteId(null);
+                      setRecordDeleteInfo(null);
+                      setNotice("Client record deleted.");
+                      await load(query);
+                    })
+                    .catch((reason) => {
+                      setError(reason instanceof Error ? reason.message : "Could not delete this client record.");
+                    })
+                    .finally(() => setRecordDeleteBusy(false));
+                }}
+              >
+                {recordDeleteBusy ? "Deleting…" : "Permanently delete"}
+              </button>
+              <button
+                className="archive-search-button"
+                type="button"
+                disabled={recordDeleteBusy}
+                onClick={() => {
+                  if (!recordDeleteBusy) {
+                    setRecordDeleteId(null);
+                    setRecordDeleteInfo(null);
+                  }
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 

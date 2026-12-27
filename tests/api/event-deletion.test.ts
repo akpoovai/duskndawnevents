@@ -314,7 +314,7 @@ describe("event deletion", () => {
     expect((await database.collection("events").doc(unrelated).collection("assets").doc("photo").get()).exists).toBe(true);
   });
 
-  it("rejects staff and unauthenticated event deletion", async () => {
+  it("rejects unauthenticated event deletion and lets staff delete events", async () => {
     const id = eventId("denied");
     await seedEvent(id, clientId);
     const database = db();
@@ -323,11 +323,13 @@ describe("event deletion", () => {
       key: `dusk-r2-mock/ok/denied-${stamp}.jpg`,
       createdAt: Date.now(),
     });
-    const staff = await api(`/api/admin/events/${id}`, staffToken, { method: "DELETE" });
     const anonymous = await api(`/api/admin/events/${id}`, null, { method: "DELETE" });
-    expect(staff.status).toBe(403);
     expect(anonymous.status).toBe(401);
     expect((await database.collection("events").doc(id).get()).exists).toBe(true);
-    expect((await database.collection("events").doc(id).collection("assets").doc("photo").get()).exists).toBe(true);
+
+    const staff = await api(`/api/admin/events/${id}`, staffToken, { method: "DELETE" });
+    expect(staff.status).toBe(200);
+    expect((await database.collection("events").doc(id).get()).exists).toBe(false);
+    expect((await database.collection("events").doc(id).collection("assets").doc("photo").get()).exists).toBe(false);
   });
 });

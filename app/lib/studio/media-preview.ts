@@ -22,6 +22,8 @@ async function previewSource(request: Request, assetId: string) {
   const event = eventSnap.data() ?? {};
   if (session.role === "client" && event.clientId !== session.uid) throw new PlatformError(404, "Media was not found.");
   if (session.role === "client") {
+    const { assertClientGalleryNotExpired } = await import("./gallery-expiry");
+    assertClientGalleryNotExpired({ galleryExpiryDate: String(event.galleryExpiryDate ?? "") });
     assertClientGalleryUnlocked({ selectionsLocked: event.selectionsLocked === true });
   }
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
@@ -172,9 +174,12 @@ export async function mediaPreviewBatch(request: Request) {
     }
     if (session.role === "client") {
       try {
+        const { assertClientGalleryNotExpired } = await import("./gallery-expiry");
+        assertClientGalleryNotExpired({ galleryExpiryDate: String(event.galleryExpiryDate ?? "") });
         assertClientGalleryUnlocked({ selectionsLocked: event.selectionsLocked === true });
-      } catch {
-        items.push({ assetId, error: "Your selection has been submitted. This gallery is locked." });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "This gallery is not available.";
+        items.push({ assetId, error: message });
         continue;
       }
     }

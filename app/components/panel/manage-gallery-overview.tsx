@@ -5,6 +5,10 @@ type Props = {
   downloadPermissionStatus: string;
   unseenCompletion: boolean;
   selectionCompletedAt: number | null;
+  galleryReadyAt: number | null;
+  mediaCount: number;
+  onMarkGalleryReady?: () => void;
+  markReadyBusy?: boolean;
 };
 
 export function ManageGalleryOverview({
@@ -12,6 +16,10 @@ export function ManageGalleryOverview({
   downloadPermissionStatus,
   unseenCompletion,
   selectionCompletedAt,
+  galleryReadyAt,
+  mediaCount,
+  onMarkGalleryReady,
+  markReadyBusy,
 }: Props) {
   const downloadLabel = downloadStatusLabel(downloadPermissionStatus);
 
@@ -32,9 +40,21 @@ export function ManageGalleryOverview({
           </span>
         )}
       </div>
+      <div className="manage-gallery-overview-actions">
+        {!galleryReadyAt && mediaCount > 0 && onMarkGalleryReady && (
+          <button type="button" className="panel-button" disabled={markReadyBusy} onClick={() => onMarkGalleryReady()}>
+            {markReadyBusy ? "Notifying…" : "Mark gallery ready for client"}
+          </button>
+        )}
+        {galleryReadyAt && (
+          <span className="status-pill status-pill--locked-quiet">
+            Gallery ready · {new Date(galleryReadyAt).toLocaleString()}
+          </span>
+        )}
+      </div>
       <p className="panel-kicker panel-kicker--muted manage-gallery-overview-hint">
         Admin uploads and folder changes are studio-only. The client sees updates only when the gallery is open, or after you
-        reopen a locked gallery.
+        reopen a locked gallery. New uploads automatically notify the client and admin after the upload queue settles.
       </p>
     </section>
   );

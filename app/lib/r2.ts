@@ -1,6 +1,7 @@
 import "server-only";
 
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { Readable } from "node:stream";
 import { FAKE_R2_BUCKET, TEST_PORT } from "./firebase-safety";
 import { assertProductionIsolation, assertServerEmulator, firebaseRuntimeMode } from "./firebase-server-guard";
 import { lazyService } from "./lazy-service";
@@ -108,6 +109,14 @@ function disabledApplicationObject(command: HeadObjectCommand | DeleteObjectComm
   if (command instanceof HeadObjectCommand) {
     return Promise.resolve({ ContentLength: recorded.size, ContentType: recorded.contentType });
   }
+  if (command instanceof GetObjectCommand) {
+    const payload = Buffer.alloc(Math.max(1, recorded.size), 0xff);
+    return Promise.resolve({
+      Body: Readable.from(payload),
+      ContentLength: recorded.size,
+      ContentType: recorded.contentType,
+    });
+  }
   return Promise.resolve({});
 }
 
@@ -130,7 +139,7 @@ function disabledR2Client(): S3Client {
         return Promise.resolve({});
       }
       if (
-        /^(events|clients|album-projects)\//.test(key) &&
+        /^(events|clients|album-projects|site-covers|site-portfolio)\//.test(key) &&
         (command instanceof HeadObjectCommand || command instanceof DeleteObjectCommand || command instanceof GetObjectCommand)
       ) {
         return disabledApplicationObject(command, key);

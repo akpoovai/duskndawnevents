@@ -252,6 +252,7 @@
 }
 
 .client-detail-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -259,6 +260,40 @@
   border-radius: 2px;
   padding: 28px 28px 24px;
   background: #fff;
+}
+
+.client-detail-gallery-trash {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 2px;
+  padding: 0;
+  background: transparent;
+  color: #8a8076;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.client-detail-gallery-trash:hover:not(:disabled) {
+  background: #f6ebe6;
+  color: #8c3f2f;
+}
+
+.client-detail-gallery-trash:focus-visible {
+  outline: 2px solid #202321;
+  outline-offset: 2px;
+}
+
+.client-detail-gallery-trash:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .panel .client-detail-card h3 {
@@ -604,10 +639,27 @@
     padding-right: 56px;
   }
 
-  .client-detail-summary,
-  .client-detail-grid,
+  .client-detail-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .client-detail-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    gap: 10px;
+  }
+
+  .client-detail-card {
+    padding: 14px 12px 12px;
+    gap: 8px;
+  }
+
+  .panel .client-detail-card h3 {
+    font-size: 1.05rem;
+    line-height: 1.15;
+  }
+
   .client-detail-actions {
-    grid-template-columns: 1fr;
     flex-direction: column;
   }
 

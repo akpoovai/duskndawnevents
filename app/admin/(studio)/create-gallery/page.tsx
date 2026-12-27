@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { GalleryBreadcrumbs } from "../../../components/panel/gallery-breadcrumbs";
 import { MediaGrid, type MediaRecord } from "../../../components/panel/media-grid";
 import { usePortalContext } from "../../../components/panel/portal";
+import { GalleryExpiryStatusPill } from "../../../components/panel/gallery-expiry-status";
+import { createPhotosUploadNotifier } from "../../../lib/studio/debounced-photos-notify";
 import { claimSingleSubmit, releaseSubmit, shouldStartGalleryLoad } from "../../../lib/studio/view-state";
 import { DeleteClientDialog } from "../../../components/panel/delete-client-dialog";
 import { Uploader } from "../../../components/panel/uploader";
@@ -13,6 +15,42 @@ import "./gallery-create.css";
 type SubGallery = { id: string; name: string; date: string };
 
 type ClientOption = { id: string; name: string; email: string };
+
+type ClientLoginDetails = {
+  clientId: string;
+  email: string;
+  temporaryPassword: string;
+  notificationsQueued: boolean;
+};
+
+const CLIENT_CREDENTIALS_KEY = "duskndawn:new-client-credentials";
+
+function clientPortalLoginUrl() {
+  if (typeof window === "undefined") return "/client/login";
+  return `${window.location.origin}/client/login`;
+}
+
+function storeClientCredentials(details: ClientLoginDetails) {
+  sessionStorage.setItem(CLIENT_CREDENTIALS_KEY, JSON.stringify({ ...details, savedAt: Date.now() }));
+}
+
+function readClientCredentials(clientId: string): ClientLoginDetails | null {
+  try {
+    const raw = sessionStorage.getItem(CLIENT_CREDENTIALS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ClientLoginDetails & { savedAt?: number };
+    if (parsed.clientId !== clientId) return null;
+    if (Date.now() - Number(parsed.savedAt ?? 0) > 2 * 60 * 60 * 1000) return null;
+    return {
+      clientId: parsed.clientId,
+      email: parsed.email,
+      temporaryPassword: parsed.temporaryPassword,
+      notificationsQueued: parsed.notificationsQueued === true,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export default function CreateClientGalleryPage() {
   const { call, session } = usePortalContext();
@@ -24,12 +62,15 @@ export default function CreateClientGalleryPage() {
   const [clientId, setClientId] = useState(queryClientId);
   const [eventId, setEventId] = useState(queryEventId);
   const [clientName, setClientName] = useState("");
-  const [credentials, setCredentials] = useState<{ email: string; password: string } | null>(null);
+  const [loginDetails, setLoginDetails] = useState<ClientLoginDetails | null>(null);
+  const [copyNote, setCopyNote] = useState("");
   const [existingClients, setExistingClients] = useState<ClientOption[]>([]);
   const [selectedExisting, setSelectedExisting] = useState("");
   const [clientQuery, setClientQuery] = useState("");
   const [clientsReady, setClientsReady] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [galleryExpiryDate, setGalleryExpiryDate] = useState("");
+  const [expiryBusy, setExpiryBusy] = useState(false);
 
   const [subGalleries, setSubGalleries] = useState<SubGallery[]>([]);
   const [media, setMedia] = useState<MediaRecord[]>([]);
@@ -42,14 +83,17 @@ export default function CreateClientGalleryPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const loadedEventId = useRef("");
   const submitState = useRef({ pending: false });
+  const photosNotifyRef = useRef<(() => void) | null>(null);
 
   const loadGallery = useCallback(
     async (id: string) => {
       const detail = await call(`/api/admin/events/${id}`);
+      const eventRow = detail.event as { clientName?: string; galleryExpiryDate?: string };
       setClientName((current) => {
-        const incoming = (detail.event as { clientName?: string }).clientName;
+        const incoming = eventRow.clientName;
         return incoming == null ? current : String(incoming);
       });
+      setGalleryExpiryDate(String(eventRow.galleryExpiryDate ?? ""));
       setSubGalleries((detail.subGalleries as SubGallery[]) ?? []);
       setMedia((detail.media as MediaRecord[]) ?? []);
     },
@@ -65,6 +109,10 @@ export default function CreateClientGalleryPage() {
   }, [session, call]);
 
   useEffect(() => {
+    if (eventId) photosNotifyRef.current = createPhotosUploadNotifier(call, eventId);
+  }, [call, eventId]);
+
+  useEffect(() => {
     if (!session || !shouldStartGalleryLoad(loadedEventId.current, eventId)) return;
     loadedEventId.current = eventId;
     loadGallery(eventId).catch((reason) => setError(reason.message));
@@ -74,6 +122,15 @@ export default function CreateClientGalleryPage() {
     if (queryClientId) setClientId(queryClientId);
     if (queryEventId) setEventId(queryEventId);
   }, [queryClientId, queryEventId]);
+
+  useEffect(() => {
+    if (!queryClientId) {
+      setLoginDetails(null);
+      return;
+    }
+    const stored = readClientCredentials(queryClientId);
+    if (stored) setLoginDetails(stored);
+  }, [queryClientId]);
 
   const folderCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -128,17 +185,32 @@ export default function CreateClientGalleryPage() {
         groomName: String(form.get("groomName") ?? ""),
         bridePhone: String(form.get("bridePhone") ?? ""),
         groomPhone: String(form.get("groomPhone") ?? ""),
+        galleryExpiryDate: String(form.get("galleryExpiryDate") ?? "").trim(),
       };
-      const result = await call("/api/admin/gallery-workflow", { method: "POST", body: JSON.stringify(payload) });
+      const result = (await call("/api/admin/gallery-workflow", { method: "POST", body: JSON.stringify(payload) })) as {
+        client?: { id: string; name: string; email: string };
+        event?: { id: string };
+        temporaryPassword?: string;
+        invitationSent?: boolean;
+      };
       const client = result.client as { id: string; name: string; email: string };
       const event = result.event as { id: string };
       const temporaryPassword = String(result.temporaryPassword ?? "");
+      const details: ClientLoginDetails = {
+        clientId: client.id,
+        email: client.email,
+        temporaryPassword,
+        notificationsQueued: result.invitationSent === true,
+      };
+      if (temporaryPassword) {
+        storeClientCredentials(details);
+        setLoginDetails(details);
+      }
       setClientId(client.id);
       setEventId(event.id);
       setClientName(client.name);
-      setCredentials({ email: client.email, password: temporaryPassword });
       router.replace(`/admin/create-gallery?clientId=${client.id}&eventId=${event.id}`);
-      setMessage("Client and gallery created.");
+      setMessage("Client and gallery created. Share the login details below with your client.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create the client.");
     } finally {
@@ -156,14 +228,14 @@ export default function CreateClientGalleryPage() {
         method: "POST",
         body: JSON.stringify({ clientId: selectedExisting }),
       });
-      const client = result.client as { id: string; name: string };
+      const client = result.client as { id: string; name: string; email?: string };
       const event = result.event as { id: string };
       setClientId(client.id);
       setEventId(event.id);
       setClientName(client.name);
-      setCredentials(null);
+      setLoginDetails(null);
       router.replace(`/admin/create-gallery?clientId=${client.id}&eventId=${event.id}`);
-      setMessage(result.created ? "Gallery created for this client." : "Opened this client's gallery.");
+      setMessage(result.created ? "Gallery created. Client notifications were queued." : "Opened this client's gallery.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not open the client gallery.");
     } finally {
@@ -187,12 +259,6 @@ export default function CreateClientGalleryPage() {
     await loadGallery(eventId);
   }
 
-  async function copyCredentials() {
-    if (!credentials) return;
-    const text = `Login: ${credentials.email}\nPassword: ${credentials.password}`;
-    await navigator.clipboard.writeText(text);
-    setMessage("Credentials copied to clipboard.");
-  }
 
   if (openFolderId && openFolder) {
     return (
@@ -210,7 +276,15 @@ export default function CreateClientGalleryPage() {
         <section className="workflow-card">
           <p className="panel-kicker">Upload photos &amp; videos</p>
           <p className="panel-status">{folderCounts[openFolderId] ?? 0} files in this folder.</p>
-          <Uploader eventId={eventId} call={call} subGalleryId={openFolderId} onUploaded={() => loadGallery(eventId).catch(() => undefined)} />
+          <Uploader
+            eventId={eventId}
+            call={call}
+            subGalleryId={openFolderId}
+            onUploaded={() => {
+              photosNotifyRef.current?.();
+              loadGallery(eventId).catch(() => undefined);
+            }}
+          />
         </section>
         <h2>Gallery</h2>
         {folderMedia.length === 0 && <p className="panel-status">No media in this folder yet.</p>}
@@ -308,6 +382,10 @@ export default function CreateClientGalleryPage() {
                     <span>Groom phone</span>
                     <input name="groomPhone" type="tel" autoComplete="off" />
                   </label>
+                  <label className="workflow-field workflow-span">
+                    <span>Gallery expiry date (optional)</span>
+                    <input name="galleryExpiryDate" type="date" />
+                  </label>
                 </div>
               </fieldset>
               <button className="workflow-submit" type="submit" disabled={busy}>
@@ -353,18 +431,70 @@ export default function CreateClientGalleryPage() {
         </>
       )}
 
-      {credentials && (
-        <section className="workflow-card credentials-card">
-          <p className="panel-kicker">Client login (staff only)</p>
-          <p>
-            <strong>Email:</strong> {credentials.email}
+      {loginDetails?.clientId === clientId && (
+        <section className="workflow-card credentials-card" aria-labelledby="client-login-details">
+          <div className="credentials-head">
+            <div>
+              <p className="panel-kicker">Client login details</p>
+              <h2 id="client-login-details">Share with {clientName || "your client"}</h2>
+            </div>
+            {loginDetails.temporaryPassword ? (
+              <button
+                type="button"
+                className="credentials-copy-all"
+                title="Copy all login details"
+                aria-label="Copy all login details"
+                onClick={() => {
+                  const body = [
+                    `Username: ${loginDetails.email}`,
+                    `Temporary password: ${loginDetails.temporaryPassword}`,
+                    `Client portal login URL: ${clientPortalLoginUrl()}`,
+                  ].join("\n");
+                  void navigator.clipboard.writeText(body).then(() => setCopyNote("Copied"));
+                }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+                  <rect x="9" y="9" width="11" height="11" rx="1.5" />
+                  <path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>{copyNote === "Copied" ? "Copied" : "Copy all"}</span>
+              </button>
+            ) : null}
+          </div>
+          <p className="panel-status">
+            Shown here for studio staff only. The client must set a new password at first sign-in. Do not store these details in
+            Firestore or share them outside your team.
           </p>
-          <p>
-            <strong>Password:</strong> {credentials.password}
-          </p>
-          <button type="button" className="panel-button-quiet" onClick={() => copyCredentials()}>
-            Copy credentials
-          </button>
+          {loginDetails.notificationsQueued && (
+            <p className="workflow-note workflow-note--success">Welcome email and WhatsApp notifications were also queued.</p>
+          )}
+          {loginDetails.temporaryPassword ? (
+            <dl className="credentials-list">
+              <div>
+                <dt>Username</dt>
+                <dd>
+                  <code>{loginDetails.email}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Temporary password</dt>
+                <dd>
+                  <code>{loginDetails.temporaryPassword}</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Client portal login URL</dt>
+                <dd>
+                  <code>{clientPortalLoginUrl()}</code>
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p className="workflow-note">
+              The temporary password is no longer available in this browser session. It is never stored in Firestore.
+            </p>
+          )}
+          {copyNote && copyNote !== "Copied" ? <p className="workflow-note">{copyNote}</p> : null}
         </section>
       )}
 
@@ -374,12 +504,40 @@ export default function CreateClientGalleryPage() {
             <div>
               <p className="gallery-create-kicker">{clientName}</p>
               <h2>Event folders</h2>
+              <GalleryExpiryStatusPill galleryExpiryDate={galleryExpiryDate} />
             </div>
             {session?.role === "owner" && clientId && (
               <button type="button" className="panel-button-quiet panel-button--danger" onClick={() => setDeleteOpen(true)}>
                 Delete client
               </button>
             )}
+          </div>
+          <div className="workflow-grid workflow-grid--expiry">
+            <label className="workflow-field workflow-span">
+              <span>Gallery expiry date (optional)</span>
+              <input
+                type="date"
+                value={galleryExpiryDate}
+                onChange={(e) => setGalleryExpiryDate(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="workflow-submit workflow-span"
+              disabled={expiryBusy}
+              onClick={() => {
+                setExpiryBusy(true);
+                call(`/api/admin/events/${eventId}`, {
+                  method: "PATCH",
+                  body: JSON.stringify({ galleryExpiryDate: galleryExpiryDate.trim() || null }),
+                })
+                  .then(() => setMessage("Gallery expiry updated."))
+                  .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not save expiry."))
+                  .finally(() => setExpiryBusy(false));
+              }}
+            >
+              {expiryBusy ? "Saving…" : "Save expiry date"}
+            </button>
           </div>
           <div className="workflow-grid">
             <label className="workflow-field">

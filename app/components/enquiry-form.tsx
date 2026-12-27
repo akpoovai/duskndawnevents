@@ -38,6 +38,9 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
   return (
     <form
       className="reach-form"
+      method="post"
+      action="/api/enquiries"
+      autoComplete="on"
       onSubmit={async (event) => {
         event.preventDefault();
         if (submitted.current || busy) return;
@@ -47,7 +50,7 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
         const name = String(form.get("name") ?? "").trim();
         const phone = String(form.get("phone") ?? "").trim();
         const email = String(form.get("email") ?? "").trim();
-        const honeypot = String(form.get("company") ?? "");
+        const honeypot = String(form.get("hp_leave_blank") ?? "");
         const venue = String(form.get("venue") ?? "").trim();
         const message = String(form.get("message") ?? "").trim();
         if (!name || !phone || !email || !eventType || !servicesInterestedIn || !venue || !message) {
@@ -76,26 +79,46 @@ export function EnquiryForm({ defaultEventType = "", defaultServicesInterested =
           location: venue,
           message,
           sourceService: defaultSourceService || String(form.get("sourceService") ?? "").trim(),
-          company: honeypot,
+          hp_leave_blank: honeypot,
         };
         try {
+          submitted.current = true;
           const response = await fetch("/api/enquiries", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body),
           });
           const data = await response.json();
-          if (!response.ok) throw new Error(data.error || "Could not send your enquiry.");
-          submitted.current = true;
+          if (!response.ok) {
+            submitted.current = false;
+            throw new Error(data.error || "Could not send your enquiry.");
+          }
+          if (!data?.id) {
+            submitted.current = false;
+            throw new Error("Could not send your enquiry.");
+          }
           setSent(true);
         } catch (reason) {
+          submitted.current = false;
           setError(reason instanceof Error ? reason.message : "Could not send your enquiry.");
         } finally {
           setBusy(false);
         }
       }}
     >
-      <input type="text" name="company" className="reach-honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+      <input
+        type="text"
+        name="hp_leave_blank"
+        className="reach-honeypot"
+        tabIndex={-1}
+        autoComplete="off"
+        defaultValue=""
+        readOnly
+        aria-hidden="true"
+        data-1p-ignore
+        data-lpignore="true"
+        onFocus={(event) => event.currentTarget.removeAttribute("readonly")}
+      />
       <input type="hidden" name="sourceService" value={defaultSourceService} />
       <label className="reach-field">
         <span>

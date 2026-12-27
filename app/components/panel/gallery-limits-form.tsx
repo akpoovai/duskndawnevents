@@ -13,8 +13,10 @@ export function GalleryLimitsForm({
   stats,
   favLimit,
   selLimit,
+  galleryExpiryDate,
   onFavLimit,
   onSelLimit,
+  onGalleryExpiryDate,
   onSave,
   saving,
   error,
@@ -23,8 +25,10 @@ export function GalleryLimitsForm({
   stats: Stats;
   favLimit: number;
   selLimit: number;
+  galleryExpiryDate?: string;
   onFavLimit: (value: number) => void;
   onSelLimit: (value: number) => void;
+  onGalleryExpiryDate?: (value: string) => void;
   onSave: () => void;
   saving?: boolean;
   error?: string;
@@ -34,8 +38,8 @@ export function GalleryLimitsForm({
     <section className="client-gallery-card gallery-limits-form" aria-label="Limits">
       <header className="client-gallery-card-head">
         <div>
-          <h2>Limits</h2>
-          <p>These limits apply when the client marks favourites and album photos.</p>
+          <h2>Limits &amp; access</h2>
+          <p>Gallery expiry and selection limits for this client.</p>
         </div>
       </header>
 
@@ -63,6 +67,22 @@ export function GalleryLimitsForm({
           onSave();
         }}
       >
+        {onGalleryExpiryDate && (
+          <div className="client-gallery-limit-fields">
+            <div>
+              <label>
+                Gallery expiry date (optional)
+                <input
+                  type="date"
+                  value={galleryExpiryDate ?? ""}
+                  onChange={(e) => onGalleryExpiryDate(e.target.value)}
+                />
+              </label>
+              <p>Leave blank for open-ended access. Clients keep access through this date (studio timezone).</p>
+            </div>
+          </div>
+        )}
+
         <div className="client-gallery-limit-fields">
           <div>
             <label>
@@ -94,7 +114,7 @@ export function GalleryLimitsForm({
           </div>
         </div>
         <button className="client-gallery-add" type="submit" disabled={saving}>
-          {saving ? "Saving…" : "Save limits"}
+          {saving ? "Saving…" : "Save settings"}
         </button>
       </form>
 

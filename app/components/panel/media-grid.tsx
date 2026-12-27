@@ -20,6 +20,35 @@ export type MediaRecord = {
 
 type Call = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 
+function HeartGlyph({ active }: { active: boolean }) {
+  return (
+    <svg className="photo-icon-glyph" width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+      <path
+        d="M12 20.8S5 16.2 5 10.2a4.2 4.2 0 0 1 7.4-2.6A4.2 4.2 0 0 1 19 10.2c0 6-7 10.6-7 10.6z"
+        fill={active ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SelectGlyph({ active }: { active: boolean }) {
+  return (
+    <svg className="photo-icon-glyph" width="22" height="22" viewBox="0 0 24 24" aria-hidden>
+      <path
+        d="M6.5 12.2 10 15.7 17.5 8.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={active ? 2.4 : 1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function MediaGrid({
   items,
   call,
@@ -321,15 +350,23 @@ export function MediaGrid({
                 <span className="panel-status">Loading</span>
               )}
               {showSelectionBadges && (
-                <div className="photo-badge-stack" aria-hidden="true">
-                  {item.favourite && <span className="photo-badge photo-badge--fav">Fav</span>}
-                  {item.selected && <span className="photo-badge photo-badge--album">Album</span>}
+                <div className="photo-badge-stack" aria-hidden={compactIcons ? true : undefined}>
+                  {item.favourite ? (
+                    <span className="photo-state-badge photo-state-badge--heart" title="Favourite" aria-label="Favourite">
+                      ♥
+                    </span>
+                  ) : null}
+                  {item.selected ? (
+                    <span className="photo-state-badge photo-state-badge--select" title="Album selection" aria-label="Album selection">
+                      ✓
+                    </span>
+                  ) : null}
                 </div>
               )}
             </button>
             {compactIcons ? (
               <div className="photo-icon-bar" role="toolbar" aria-label={`Actions for ${item.filename}`}>
-                {onFavourite && item.contentType.startsWith("image/") && (
+                {onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
                   <button
                     type="button"
                     className={`photo-icon photo-icon--heart${item.favourite ? " is-on" : ""}`}
@@ -341,10 +378,10 @@ export function MediaGrid({
                       await onFavourite(item.assetId, !item.favourite).finally(() => setBusy(""));
                     }}
                   >
-                    ♥
+                    {compactIcons ? <HeartGlyph active={Boolean(item.favourite)} /> : "♥"}
                   </button>
                 )}
-                {selectable && item.contentType.startsWith("image/") && (
+                {selectable && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
                   <button
                     type="button"
                     className={`photo-icon photo-icon--select${item.selected ? " is-on" : ""}`}
@@ -356,18 +393,22 @@ export function MediaGrid({
                       await onSelect?.(item.assetId, !item.selected).finally(() => setBusy(""));
                     }}
                   >
-                    ✓
+                    {compactIcons ? <SelectGlyph active={Boolean(item.selected)} /> : "✓"}
                   </button>
                 )}
                 {downloads && item.downloadable !== false && (
                   <button
                     type="button"
                     className="photo-icon photo-icon--download"
-                    title="Download"
-                    aria-label="Download"
+                    title={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
+                    aria-label={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
                     onClick={() => download(item.assetId)}
                   >
-                    ↓
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                      <path d="M12 3v12" />
+                      <path d="m7 10 5 5 5-5" />
+                      <path d="M4 20h16" />
+                    </svg>
                   </button>
                 )}
                 {onReplace && item.contentType.startsWith("image/") && (
@@ -414,7 +455,7 @@ export function MediaGrid({
                 {item.selected && <span className="selected-mark">Selected</span>}
                 <strong>{item.filename}</strong>
                 <div>
-                  {onFavourite && item.contentType.startsWith("image/") && (
+                  {onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
                     <button
                       className="panel-button-quiet"
                       disabled={busy === item.assetId}
@@ -426,7 +467,7 @@ export function MediaGrid({
                       {item.favourite ? "Unfavourite" : "Favourite"}
                     </button>
                   )}
-                  {selectable && item.contentType.startsWith("image/") && (
+                  {selectable && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
                     <button
                       className="panel-button-quiet"
                       disabled={busy === item.assetId}

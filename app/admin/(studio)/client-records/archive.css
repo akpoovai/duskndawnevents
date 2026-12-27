@@ -49,10 +49,6 @@
   margin: 0;
   color: #202321;
   font-family: var(--font-display), "Times New Roman", serif;
-  font-size: clamp(2.7rem, 5vw, 4rem);
-  font-weight: 500;
-  letter-spacing: -0.035em;
-  line-height: 0.92;
 }
 
 .archive-lead {
@@ -265,7 +261,7 @@
 
 .archive-card {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(140px, 0.7fr) minmax(180px, 1fr) auto;
+  grid-template-columns: minmax(0, 1.4fr) minmax(140px, 0.7fr) minmax(180px, 1fr) auto auto;
   gap: 16px 24px;
   align-items: center;
   border: 1px solid rgba(32, 35, 33, 0.08);
@@ -303,6 +299,36 @@
   margin: 0;
   color: #202321;
   font-weight: 500;
+}
+
+.archive-record-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 2px;
+  padding: 0;
+  background: transparent;
+  color: #8a8076;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.archive-record-delete:hover:not(:disabled) {
+  background: #f6ebe6;
+  color: #8c3f2f;
+}
+
+.archive-record-delete:focus-visible {
+  outline: 2px solid #202321;
+  outline-offset: 2px;
+}
+
+.archive-record-delete:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .archive-date small {

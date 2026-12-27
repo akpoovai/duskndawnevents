@@ -137,6 +137,7 @@ export function FolioGallery({ photos }: { photos: GalleryPhoto[] }) {
                       src={item.src}
                       alt={item.alt}
                       fill
+                      unoptimized={item.src.startsWith("/api/")}
                       quality={90}
                       sizes={columns === 1 ? "92vw" : "46vw"}
                       style={{ objectFit: "cover", objectPosition: "center center" }}

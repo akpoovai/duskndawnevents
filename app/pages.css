@@ -557,9 +557,14 @@
 }
 
 .reach-reveal {
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.7s ease, transform 0.7s ease;
+}
+
+.reach-reveal.is-ready:not(.is-visible) {
   opacity: 0;
   transform: translateY(18px);
-  transition: opacity 0.7s ease, transform 0.7s ease;
 }
 
 .reach-reveal.is-visible {
@@ -863,6 +868,19 @@
 }
 
 @media (max-width: 767px) {
+  .reach-form-grid,
+  .reach-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .reach-form-grid input,
+  .reach-form-grid select,
+  .reach-form-grid textarea,
+  .reach-form-grid button {
+    width: 100%;
+    max-width: 100%;
+  }
+
   .folio-grid {
     grid-template-columns: 1fr;
     gap: 11px;

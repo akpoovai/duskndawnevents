@@ -107,6 +107,37 @@ export async function clearClientRecords(request: Request) {
   }
 }
 
+async function linkedClientSummary(formerClientId: string) {
+  const trimmed = formerClientId.trim();
+  if (!trimmed) return { linkedClientExists: false, linkedGalleryCount: 0 };
+  const clientSnap = await adminDb.collection("clients").doc(trimmed).get();
+  if (!clientSnap.exists) return { linkedClientExists: false, linkedGalleryCount: 0 };
+  const events = await adminDb.collection("events").where("clientId", "==", trimmed).get();
+  return { linkedClientExists: true, linkedGalleryCount: events.size };
+}
+
+export async function getClientRecord(request: Request, recordId: string) {
+  await requireStaff(request);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(recordId)) throw new PlatformError(404, "Record was not found.");
+  const snap = await adminDb.collection("clientRecords").doc(recordId).get();
+  if (!snap.exists) throw new PlatformError(404, "Record was not found.");
+  const record = recordFrom(recordId, snap.data() ?? {});
+  const linked = await linkedClientSummary(record.formerClientId);
+  return { ...record, ...linked };
+}
+
+export async function deleteClientRecord(request: Request, recordId: string) {
+  await requireStaff(request);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(recordId)) throw new PlatformError(404, "Record was not found.");
+  const ref = adminDb.collection("clientRecords").doc(recordId);
+  const snap = await ref.get();
+  if (!snap.exists) throw new PlatformError(404, "Record was not found.");
+  const record = recordFrom(recordId, snap.data() ?? {});
+  const linked = await linkedClientSummary(record.formerClientId);
+  await ref.delete();
+  return { deleted: true, id: recordId, ...linked };
+}
+
 export async function updateClientRecord(request: Request, recordId: string, body: unknown) {
   await requireStaff(request);
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(recordId)) throw new PlatformError(404, "Record was not found.");

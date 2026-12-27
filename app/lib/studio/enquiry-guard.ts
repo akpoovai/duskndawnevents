@@ -78,6 +78,7 @@ export async function releaseEnquiryEmail(emailHash: string, contentHash: string
 }
 
 export async function reserveEnquirySource(sourceHash: string) {
+  if (sourceHash === enquiryDigest("source:local")) return "ok" as const;
   const ref = adminDb.collection("enquiryGuards").doc(`s_${sourceHash.slice(0, 40)}`);
   return adminDb.runTransaction(async (transaction) => {
     const snap = await transaction.get(ref);

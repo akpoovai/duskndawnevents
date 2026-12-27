@@ -11,6 +11,7 @@ export type PortalSession = {
   role: "owner" | "staff" | "client";
   name: string;
   status: "active";
+  passwordChangeRequired?: boolean;
 };
 
 function sessionMatches(area: "staff" | "client", role: unknown) {
@@ -82,9 +83,23 @@ export function usePortal(role: "staff" | "client"): PortalValue {
             ...init?.headers,
           },
         });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || "Request failed.");
-        return data;
+        const text = await response.text();
+        let data: unknown = null;
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch {
+            throw new Error("Request failed.");
+          }
+        } else if (response.ok) {
+          data = [];
+        }
+        if (!response.ok) {
+          const message =
+            data && typeof data === "object" && "error" in data ? String((data as { error?: unknown }).error ?? "") : "";
+          throw new Error(message || "Request failed.");
+        }
+        return (Array.isArray(data) ? data : data && typeof data === "object" ? data : {}) as Record<string, unknown>;
       },
       async logout() {
         if (!user) throw new Error(SESSION_REVOCATION_FAILED);

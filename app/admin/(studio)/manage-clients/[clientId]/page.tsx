@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { DeleteClientDialog } from "../../../../components/panel/delete-client-dialog";
+import { DeleteGalleryDialog } from "../../../../components/panel/delete-gallery-dialog";
 import { usePortalContext } from "../../../../components/panel/portal";
 import "./client-detail.css";
 
@@ -91,6 +92,8 @@ export default function ManageClientDetailPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [galleryDelete, setGalleryDelete] = useState<GalleryRow | null>(null);
+  const [galleryDeleteBusy, setGalleryDeleteBusy] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -229,6 +232,23 @@ export default function ManageClientDetailPage() {
                   const eventDate = formatDay(gallery.date);
                   return (
                     <article className="client-detail-card" key={gallery.eventId}>
+                      {session?.role === "owner" || session?.role === "staff" ? (
+                        <button
+                          type="button"
+                          className="client-detail-gallery-trash"
+                          aria-label={`Permanently delete gallery ${gallery.name}`}
+                          disabled={galleryDeleteBusy}
+                          onClick={() => setGalleryDelete(gallery)}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
+                            <path d="M4 7h16" />
+                            <path d="M9 7V5h6v2" />
+                            <path d="M6 7l1 14h10l1-14" />
+                            <path d="M10 11v6" />
+                            <path d="M14 11v6" />
+                          </svg>
+                        </button>
+                      ) : null}
                       <h3>{gallery.name}</h3>
                       {eventDate ? <p className="client-detail-date">{eventDate}</p> : null}
                       <p className="client-detail-count">
@@ -292,6 +312,28 @@ export default function ManageClientDetailPage() {
           </section>
         </>
       )}
+
+      {galleryDelete ? (
+        <DeleteGalleryDialog
+          galleryName={galleryDelete.name}
+          onCancel={() => {
+            if (!galleryDeleteBusy) setGalleryDelete(null);
+          }}
+          onConfirm={async () => {
+            setGalleryDeleteBusy(true);
+            try {
+              const result = await call(`/api/admin/events/${galleryDelete.eventId}`, { method: "DELETE" });
+              setGalleryDelete(null);
+              const note = String((result as { message?: string }).message ?? "");
+              setMessage(note || "Gallery permanently deleted.");
+              setError("");
+              await load();
+            } finally {
+              setGalleryDeleteBusy(false);
+            }
+          }}
+        />
+      ) : null}
 
       {session?.role === "owner" && deleteOpen && (
         <DeleteClientDialog

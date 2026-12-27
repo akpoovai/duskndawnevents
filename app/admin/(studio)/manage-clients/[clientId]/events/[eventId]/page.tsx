@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { AdminDownloadPermissionPanel } from "../../../../../../components/panel/download-permission-status";
+import { GalleryExpiryStatusPill } from "../../../../../../components/panel/gallery-expiry-status";
 import { ManageGalleryOverview, MANAGE_GALLERY_TABS } from "../../../../../../components/panel/manage-gallery-overview";
 import { GalleryReopenStatus } from "../../../../../../components/panel/gallery-reopen-status";
 import { ReopenGalleryDialog } from "../../../../../../components/panel/reopen-gallery-dialog";
@@ -19,11 +20,12 @@ import {
 } from "../../../../../../components/panel/client-selection-views";
 import { MediaGrid, type MediaRecord } from "../../../../../../components/panel/media-grid";
 import { usePortalContext } from "../../../../../../components/panel/portal";
+import { createPhotosUploadNotifier } from "../../../../../../lib/studio/debounced-photos-notify";
 import { applyLoadedFolderMedia, folderSelectionState, mediaForFolder, resolveSelectedFolder } from "../../../../../../lib/studio/view-state";
 import "./client-gallery.css";
 
 type Workspace = {
-  event: { id: string; name: string };
+  event: { id: string; name: string; archived?: boolean };
   clientName: string;
   folders: { id: string; name: string; date: string }[];
   stats: {
@@ -43,6 +45,9 @@ type Workspace = {
     galleryReopenedAt: number | null;
     galleryReopenReason: string;
     galleryReopenedBy: string | null;
+    galleryReadyAt: number | null;
+    mediaCount: number;
+    galleryExpiryDate: string;
   };
   selectedMedia: MediaRecord[];
   favouriteMedia: MediaRecord[];
@@ -74,7 +79,7 @@ type StaffAssignmentState = {
 export default function ManageClientGalleryPage() {
   const params = useParams<{ clientId: string; eventId: string }>();
   const searchParams = useSearchParams();
-  const { call, session } = usePortalContext();
+  const { call, session, user } = usePortalContext();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [media, setMedia] = useState<MediaRecord[]>([]);
   const [subGalleryId, setSubGalleryId] = useState("main");
@@ -94,9 +99,11 @@ export default function ManageClientGalleryPage() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const [zipBusy, setZipBusy] = useState(false);
   const [replaceAssetId, setReplaceAssetId] = useState<string | null>(null);
   const [favLimit, setFavLimit] = useState(50);
   const [selLimit, setSelLimit] = useState(50);
+  const [galleryExpiry, setGalleryExpiry] = useState("");
   const [folderCounts, setFolderCounts] = useState<Record<string, number>>({});
   const [ackBusy, setAckBusy] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
@@ -104,9 +111,15 @@ export default function ManageClientGalleryPage() {
   const [finals, setFinals] = useState<FinalList>({ count: 0, readyCount: 0, reviewCount: 0, photographs: [] });
   const [finalBusy, setFinalBusy] = useState("");
   const [staffAssignment, setStaffAssignment] = useState<StaffAssignmentState | null>(null);
+  const [markReadyBusy, setMarkReadyBusy] = useState(false);
   const selectedFolderRef = useRef(subGalleryId);
   const loadSeq = useRef(0);
+  const photosNotifyRef = useRef<(() => void) | null>(null);
   selectedFolderRef.current = subGalleryId;
+
+  useEffect(() => {
+    photosNotifyRef.current = createPhotosUploadNotifier(call, params.eventId);
+  }, [call, params.eventId]);
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -116,6 +129,7 @@ export default function ManageClientGalleryPage() {
     setWorkspace(ws);
     setFavLimit(ws.stats.favouriteLimit);
     setSelLimit(ws.stats.selectionLimit);
+    setGalleryExpiry(ws.stats.galleryExpiryDate ?? "");
     const resolved = resolveSelectedFolder(selectedFolderRef.current, ws.folders);
     if (resolved !== selectedFolderRef.current) {
       selectedFolderRef.current = resolved;
@@ -216,6 +230,39 @@ export default function ManageClientGalleryPage() {
     }
   }
 
+  async function downloadSelectedZip() {
+    if (!user) throw new Error("Sign in required.");
+    setZipBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch(
+        `/api/admin/manage-clients/${params.clientId}/events/${params.eventId}/selections/export`,
+        { headers: { authorization: `Bearer ${token}` }, cache: "no-store" },
+      );
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error((data as { error?: string }).error || "Could not export selected photos.");
+      }
+      const blob = await response.blob();
+      const dispo = response.headers.get("content-disposition") ?? "";
+      const match = /filename="([^"]+)"/.exec(dispo);
+      const filename = match?.[1] ?? "selected-photos.zip";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      URL.revokeObjectURL(url);
+      setMessage("Selected photos downloaded as a ZIP file.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not export selected photos.");
+    } finally {
+      setZipBusy(false);
+    }
+  }
+
   async function resolveDownload(decision: "approve" | "reject") {
     const verb = decision === "approve" ? "approve downloads for this gallery" : "decline this download request";
     if (!window.confirm(`Are you sure you want to ${verb}?`)) return;
@@ -265,11 +312,29 @@ export default function ManageClientGalleryPage() {
         </span>
       </header>
 
+      <GalleryExpiryStatusPill galleryExpiryDate={stats.galleryExpiryDate ?? ""} />
+
       <ManageGalleryOverview
         selectionsLocked={stats.selectionsLocked}
         downloadPermissionStatus={stats.downloadPermissionStatus}
         unseenCompletion={unseenCompletion}
         selectionCompletedAt={stats.selectionCompletedAt}
+        galleryReadyAt={stats.galleryReadyAt}
+        mediaCount={stats.mediaCount ?? stats.photoCount}
+        markReadyBusy={markReadyBusy}
+        onMarkGalleryReady={() => {
+          setMarkReadyBusy(true);
+          void call(`/api/admin/events/${params.eventId}/notifications`, {
+            method: "POST",
+            body: JSON.stringify({ action: "gallery_ready", clientId: params.clientId }),
+          })
+            .then(() => {
+              setMessage("Gallery marked ready. Client and admin were notified.");
+              return load();
+            })
+            .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not mark gallery ready."))
+            .finally(() => setMarkReadyBusy(false));
+        }}
       />
 
       {unseenCompletion && (
@@ -295,7 +360,7 @@ export default function ManageClientGalleryPage() {
         requestAt={stats.downloadRequestAt}
         resolvedAt={stats.downloadResolvedAt}
         busy={downloadBusy}
-        canDecide={session?.role === "owner"}
+        canDecide={session?.role === "owner" || session?.role === "staff"}
         onApprove={() => resolveDownload("approve")}
         onReject={() => resolveDownload("reject")}
       />
@@ -364,6 +429,7 @@ export default function ManageClientGalleryPage() {
                 setReplaceAssetId(null);
                 setMessage("Photo replaced successfully.");
               }
+              photosNotifyRef.current?.();
               load().catch(() => undefined);
             }}
           />
@@ -435,7 +501,14 @@ export default function ManageClientGalleryPage() {
 
       {tab === "selections" && (
         <div className="client-gallery-pane">
-          <ClientAlbumSelectionsView stats={stats} items={workspace.selectedMedia} call={call} submitted={stats.selectionsLocked} />
+          <ClientAlbumSelectionsView
+            stats={stats}
+            items={workspace.selectedMedia}
+            call={call}
+            submitted={stats.selectionsLocked}
+            downloadZipBusy={zipBusy}
+            onDownloadZip={downloadSelectedZip}
+          />
         </div>
       )}
 
@@ -510,8 +583,10 @@ export default function ManageClientGalleryPage() {
           stats={stats}
           favLimit={favLimit}
           selLimit={selLimit}
+          galleryExpiryDate={galleryExpiry}
           onFavLimit={setFavLimit}
           onSelLimit={setSelLimit}
+          onGalleryExpiryDate={setGalleryExpiry}
           saving={saving}
           error={error}
           message={message}
@@ -521,13 +596,17 @@ export default function ManageClientGalleryPage() {
             setSaving(true);
             call(`/api/admin/manage-clients/${params.clientId}/events/${params.eventId}`, {
               method: "PATCH",
-              body: JSON.stringify({ favouriteLimit: favLimit, selectionLimit: selLimit }),
+              body: JSON.stringify({
+                favouriteLimit: favLimit,
+                selectionLimit: selLimit,
+                galleryExpiryDate: galleryExpiry.trim(),
+              }),
             })
               .then(() => {
-                setMessage("Gallery limits saved.");
+                setMessage("Gallery settings saved.");
                 return load();
               })
-              .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not save limits."))
+              .catch((reason) => setError(reason instanceof Error ? reason.message : "Could not save settings."))
               .finally(() => setSaving(false));
           }}
         />

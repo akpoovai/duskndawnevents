@@ -16,6 +16,7 @@ type ManageClient = {
   unseenCompletion: boolean;
   unseenGalleryCompletions?: number;
   pendingDownload: boolean;
+  selectionSubmitted?: boolean;
 };
 
 const STATUS_LABEL = {
@@ -44,7 +45,9 @@ export default function ManageClientsPage() {
 
   useEffect(() => {
     if (!session) return;
-    const path = filter === "all" ? "/api/admin/manage-clients" : `/api/admin/manage-clients?status=${encodeURIComponent(filter)}`;
+    const params = new URLSearchParams();
+    if (filter !== "all") params.set("status", filter);
+    const path = params.size ? `/api/admin/manage-clients?${params}` : "/api/admin/manage-clients";
     setLoading(true);
     setError("");
     call(path)
@@ -83,20 +86,22 @@ export default function ManageClientsPage() {
           <h1>Manage Clients</h1>
           <p className="manage-lead">Manage client galleries and photo-selection activity.</p>
         </div>
-        <label className="manage-filter">
-          Filter
-          <select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Client status filter">
-            <option value="all">All clients</option>
-            <option value="ongoing_selection">Ongoing selection</option>
-            <option value="album_issued">Album issued</option>
-          </select>
-        </label>
+        <div className="manage-filters">
+          <label className="manage-filter">
+            Filter
+            <select value={filter} onChange={(event) => setFilter(event.target.value)} aria-label="Client status filter">
+              <option value="all">All clients</option>
+              <option value="ongoing_selection">Ongoing selection</option>
+              <option value="album_issued">Album issued</option>
+            </select>
+          </label>
+        </div>
       </header>
 
       {error ? <p className="manage-error" role="alert">{error}</p> : null}
 
       {!loading && !error ? (
-      <section className="manage-summary" aria-label="Gallery summary">
+      <section className="manage-summary compact-tile-grid" aria-label="Gallery summary">
         <article><span>Clients</span><strong>{clients.length}</strong></article>
         <article><span>Galleries</span><strong>{summary.galleries}</strong></article>
         <article><span>Ongoing</span><strong>{summary.ongoing}</strong></article>
@@ -158,10 +163,15 @@ export default function ManageClientsPage() {
       ) : null}
 
       {!loading && clients.length > 0 ? (
-        <div className="manage-grid">
+        <div className="manage-grid compact-tile-grid">
           {clients.map((client) => (
             <Link className="manage-card" href={`/admin/manage-clients/${client.id}`} key={client.id}>
-              <h2>{client.name}</h2>
+              <div className="manage-card-top">
+                <h2>{client.name}</h2>
+                {client.selectionSubmitted ? (
+                  <span className="manage-selection-dot" title="Selection submitted" aria-label="Selection submitted" />
+                ) : null}
+              </div>
               <p className="manage-date">{formatEventDate(client.weddingDate)}</p>
               <p className="manage-count">
                 <strong>{client.selectionTotal}</strong>
@@ -173,7 +183,6 @@ export default function ManageClientsPage() {
                 </span>
                 {client.unseenCompletion ? <span className="manage-chip manage-chip--review">To review</span> : null}
                 {client.pendingDownload ? <span className="manage-chip manage-chip--download">Download request</span> : null}
-                <span className="manage-open">Open</span>
               </div>
             </Link>
           ))}

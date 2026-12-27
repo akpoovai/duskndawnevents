@@ -8,7 +8,7 @@ import { ForbiddenError, InvalidEventIdError, requireAuthenticatedUser, Unauthor
 import { adminAuth, adminDb } from "./firebase-admin";
 import { getR2BucketName, r2Client, r2IsDisabled } from "./r2";
 import { deleteStoredObject, isMissingStorageObject } from "./r2-delete";
-import { deleteOwnedEventData, EventCleanupError } from "./studio/event-deletion";
+import { EventCleanupError } from "./studio/event-deletion";
 import { logActivity, listClientActivity } from "./studio/activity";
 import { markSelectionCompletionNotificationRead, notifySelectionCompleted } from "./studio/admin-notifications";
 import {
@@ -96,6 +96,9 @@ export type StudioEvent = {
   selectionDeadline: string;
   selectionCount: number;
   mediaCount: number;
+  galleryReadyAt: number | null;
+  photosUploadNotifiedAt: number | null;
+  photosUploadNotifiedMediaCount: number;
   downloadLimit: number;
   downloadCount: number;
   createdAt: number;
@@ -183,6 +186,7 @@ export async function currentSession(request: Request) {
     role: data.role as "owner" | "staff" | "client",
     name: String(data.name ?? ""),
     status: "active" as const,
+    passwordChangeRequired: data.role === "client" && data.passwordChangeRequired === true,
   };
 }
 
@@ -328,6 +332,9 @@ export function eventFrom(id: string, data: FirebaseFirestore.DocumentData): Stu
     selectionDeadline: String(data.selectionDeadline ?? ""),
     selectionCount: Number(data.selectionCount ?? 0),
     mediaCount: Number(data.mediaCount ?? 0),
+    galleryReadyAt: typeof data.galleryReadyAt === "number" ? data.galleryReadyAt : null,
+    photosUploadNotifiedAt: typeof data.photosUploadNotifiedAt === "number" ? data.photosUploadNotifiedAt : null,
+    photosUploadNotifiedMediaCount: Number(data.photosUploadNotifiedMediaCount ?? 0),
     downloadLimit: Number(data.downloadLimit ?? 0),
     downloadCount: Number(data.downloadCount ?? 0),
     createdAt: Number(data.createdAt ?? 0),
@@ -475,7 +482,10 @@ export async function createClient(request: Request, body: unknown) {
       createdAt: now,
       updatedAt: now,
     };
-    await adminDb.collection("users").doc(uid).set({ role: "client", status: "active", name, email, createdAt: now });
+    await adminDb
+      .collection("users")
+      .doc(uid)
+      .set({ role: "client", status: "active", name, email, createdAt: now, passwordChangeRequired: true });
     await adminDb.collection("clients").doc(uid).set(profile);
     await logActivity({ type: "client_created", clientId: uid, actorUid: staff.uid, actorRole: "staff" });
     return { client: clientFrom(uid, profile), temporaryPassword: password };
@@ -590,7 +600,12 @@ function eventInput(body: unknown, current?: StudioEvent) {
     totalAmount,
     advancePayment,
     pendingBalance: Math.round((totalAmount - advancePayment) * 100) / 100,
-    galleryExpiryDate: record.galleryExpiryDate === "" || record.galleryExpiryDate === undefined ? current?.galleryExpiryDate ?? "" : dateValue(record.galleryExpiryDate),
+    galleryExpiryDate:
+      record.galleryExpiryDate === null
+        ? ""
+        : record.galleryExpiryDate === "" || record.galleryExpiryDate === undefined
+          ? current?.galleryExpiryDate ?? ""
+          : dateValue(record.galleryExpiryDate),
     videoExpiryDate: record.videoExpiryDate === "" || record.videoExpiryDate === undefined ? current?.videoExpiryDate ?? "" : dateValue(record.videoExpiryDate),
     watermarkEnabled: flag(record.watermarkEnabled, current?.watermarkEnabled ?? false),
     allowGalleryZip: flag(record.allowGalleryZip, current?.allowGalleryZip ?? false),
@@ -705,21 +720,32 @@ export async function updateEvent(request: Request, eventId: string, body: unkno
   const updatedAt = Date.now();
   const patch = { ...input, clientName: String(client.data()?.name ?? ""), updatedAt };
   await adminDb.collection("events").doc(eventId).update(patch);
+  if (event.galleryExpiryDate !== input.galleryExpiryDate) {
+    const { scheduleGalleryNotification, notifyGalleryExpiryUpdated } = await import("./studio/gallery-event-notifications");
+    scheduleGalleryNotification(async () => {
+      await notifyGalleryExpiryUpdated({
+        clientId: input.clientId,
+        eventId,
+        previousExpiry: event.galleryExpiryDate,
+        nextExpiry: input.galleryExpiryDate,
+      });
+    });
+  }
   return eventFrom(eventId, { ...event, ...patch });
 }
 
 export async function deleteEvent(request: Request, eventId: string) {
-  await requireOwner(request);
+  await requireStaff(request);
   await ownedEvent(request, eventId);
   try {
-    await deleteOwnedEventData(eventId);
+    const { permanentlyDeleteGallery } = await import("./studio/gallery-permanent-delete");
+    return await permanentlyDeleteGallery(eventId);
   } catch (error) {
     if (error instanceof EventCleanupError) {
       throw new PlatformError(error.message === "Event was not found." ? 404 : 503, error.message);
     }
     throw error;
   }
-  return { deleted: true };
 }
 
 export async function unlockSelection(request: Request, eventId: string) {
@@ -834,6 +860,8 @@ export async function clientEvent(request: Request, eventId: string) {
   if (!snapshot.exists) throw new PlatformError(404, "Event was not found.");
   const event = eventFrom(eventId, snapshot.data() ?? {});
   if (event.clientId !== session.uid) throw new PlatformError(404, "Event was not found.");
+  const { assertClientGalleryNotExpired } = await import("./studio/gallery-expiry");
+  assertClientGalleryNotExpired(event);
   return { session, event };
 }
 
@@ -849,6 +877,7 @@ export async function clientHome(request: Request) {
     name: event.name,
     date: event.date,
     location: event.location,
+    galleryExpiryDate: event.galleryExpiryDate,
     selectionCount: event.selectionCount,
     selectionLimit: event.selectionLimit,
     selectionsLocked: event.selectionsLocked,
@@ -866,9 +895,6 @@ export async function clientHome(request: Request) {
 export async function clientGallery(request: Request, eventId: string, subGalleryId?: string) {
   const { session, event } = await clientEvent(request, eventId);
   assertClientGalleryUnlocked(event);
-  if (event.galleryExpiryDate && event.galleryExpiryDate < todayKey()) {
-    throw new ForbiddenError("This gallery has expired. Contact the studio for access.");
-  }
   const [media, selections, favourites, downloaded, subGalleries, album, downloadableIds] = await Promise.all([
     eventMedia(eventId, subGalleryId),
     selectedIds(eventId),
@@ -920,8 +946,9 @@ export async function toggleSelection(request: Request, eventId: string, body: u
   if (!event.selectionEnabled) throw new ForbiddenError("Selection is not open for this event.");
   if (event.selectionsLocked) throw new ForbiddenError("This selection has been submitted and is locked.");
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
-  if (!asset.exists || asset.data()?.status !== "completed" || !String(asset.data()?.contentType ?? "").startsWith("image/")) {
-    throw new PlatformError(404, "Photo was not found.");
+  const contentType = String(asset.data()?.contentType ?? "");
+  if (!asset.exists || asset.data()?.status !== "completed" || (!contentType.startsWith("image/") && !contentType.startsWith("video/"))) {
+    throw new PlatformError(404, "Media was not found.");
   }
   const selectionRef = adminDb.collection("events").doc(eventId).collection("selections").doc(assetId);
   const count = await adminDb.runTransaction(async (transaction) => {
@@ -948,10 +975,11 @@ export async function toggleSelection(request: Request, eventId: string, body: u
 
 export async function completeSelection(request: Request, eventId: string, body?: unknown) {
   const { session, event } = await clientEvent(request, eventId);
-  const confirmText =
-    body && typeof body === "object" ? String((body as { confirmText?: unknown }).confirmText ?? "") : "";
-  if (confirmText !== "COMPLETE SELECTION") {
-    throw new PlatformError(400, "Type COMPLETE SELECTION to confirm.");
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const confirmText = String(record.confirmText ?? "");
+  const confirmed = record.confirmed === true || confirmText === "COMPLETE SELECTION";
+  if (!confirmed) {
+    throw new PlatformError(400, "Confirm final submission to continue.");
   }
   const now = Date.now();
   await adminDb.runTransaction(async (transaction) => {
@@ -971,15 +999,41 @@ export async function completeSelection(request: Request, eventId: string, body?
   });
   await logActivity({ type: "selection_completed", clientId: session.uid, eventId, actorUid: session.uid, actorRole: "client" });
   const [selections, favourites] = await Promise.all([selectedIds(eventId), favouriteIds(eventId)]);
+  const assetsSnap = await adminDb.collection("events").doc(eventId).collection("assets").get();
+  let selectedPhotoCount = 0;
+  let selectedVideoCount = 0;
+  for (const doc of assetsSnap.docs) {
+    if (!selections.has(doc.id)) continue;
+    const type = String(doc.data().contentType ?? "");
+    if (type.startsWith("video/")) selectedVideoCount += 1;
+    else selectedPhotoCount += 1;
+  }
+  const clientSnap = await adminDb.collection("clients").doc(session.uid).get();
+  const clientData = clientSnap.data() ?? {};
   await notifySelectionCompleted({
     eventId,
     clientId: session.uid,
     clientName: event.clientName || session.name,
     eventName: event.name,
+    brideName: String(clientData.brideName ?? "").trim(),
+    groomName: String(clientData.groomName ?? "").trim(),
     completedAt: now,
     albumCount: selections.size,
+    selectedPhotoCount,
+    selectedVideoCount,
     favouriteCount: favourites.size,
   });
+  const { scheduleGalleryNotification, notifySelectionSubmittedEmailWhatsApp } = await import("./studio/gallery-event-notifications");
+  scheduleGalleryNotification(() =>
+    notifySelectionSubmittedEmailWhatsApp({
+      clientId: session.uid,
+      eventId,
+      clientName: event.clientName || session.name,
+      eventName: event.name,
+      selectedCount: selections.size,
+      completedAt: now,
+    }),
+  );
   return { selectionsLocked: true, selectionCompletedAt: now };
 }
 
@@ -1056,6 +1110,25 @@ export async function archiveEvent(request: Request, eventId: string, archived: 
   return { archived };
 }
 
+export async function completeClientPasswordChange(request: Request, body: unknown) {
+  const session = await requireClient(request);
+  if (!body || typeof body !== "object") throw new PlatformError(400, "A new password is required.");
+  const password = String((body as { password?: unknown }).password ?? "");
+  if (password.length < 8 || password.length > 128) {
+    throw new PlatformError(400, "Choose a password between 8 and 128 characters.");
+  }
+  const userSnap = await adminDb.collection("users").doc(session.uid).get();
+  if (userSnap.data()?.passwordChangeRequired !== true) {
+    throw new PlatformError(409, "A password change is not required for this account.");
+  }
+  await adminAuth.updateUser(session.uid, { password });
+  await adminDb.collection("users").doc(session.uid).update({
+    passwordChangeRequired: false,
+    updatedAt: Date.now(),
+  });
+  return { passwordChangeRequired: false };
+}
+
 export async function resetClientPassword(request: Request, clientId: string) {
   await requireOwner(request);
   if (!ID_PATTERN.test(clientId)) throw new PlatformError(404, "Client was not found.");
@@ -1076,7 +1149,11 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
   if (!eventSnap.exists) throw new PlatformError(404, "Media was not found.");
   const event = eventFrom(eventId, eventSnap.data() ?? {});
   if (session.role === "client" && event.clientId !== session.uid) throw new PlatformError(404, "Media was not found.");
-  if (session.role === "client") assertClientGalleryUnlocked(event);
+  if (session.role === "client") {
+    const { assertClientGalleryNotExpired } = await import("./studio/gallery-expiry");
+    assertClientGalleryNotExpired(event);
+    assertClientGalleryUnlocked(event);
+  }
   const asset = await adminDb.collection("events").doc(eventId).collection("assets").doc(assetId).get();
   const key = asset.data()?.key;
   if (!asset.exists || asset.data()?.status !== "completed" || typeof key !== "string") {
@@ -1167,11 +1244,17 @@ export async function ensureClientGalleryEvent(request: Request, clientId: strin
     downloadsEnabled: false,
     skipDefaultSubGallery: true,
   });
-  return { client: clientFrom(clientId, client.data() ?? {}), event, created: true };
+  const { scheduleGalleryNotification, notifyGalleryInvitation } = await import("./studio/gallery-event-notifications");
+  scheduleGalleryNotification(async () => {
+    await notifyGalleryInvitation({ clientId, eventId: event.id, isNewAccount: false });
+  });
+  return { client: clientFrom(clientId, client.data() ?? {}), event, created: true, invitationSent: true };
 }
 
 export async function createClientWithGallery(request: Request, body: unknown) {
   const created = await createClient(request, body);
+  const record = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const rawExpiry = typeof record.galleryExpiryDate === "string" ? record.galleryExpiryDate.trim() : "";
   const event = await createEvent(request, {
     clientId: created.client.id,
     name: created.client.name,
@@ -1182,6 +1265,16 @@ export async function createClientWithGallery(request: Request, body: unknown) {
     selectionEnabled: true,
     downloadsEnabled: false,
     skipDefaultSubGallery: true,
+    ...(rawExpiry ? { galleryExpiryDate: rawExpiry } : {}),
   });
-  return { client: created.client, event, temporaryPassword: created.temporaryPassword };
+  const { scheduleGalleryNotification, notifyGalleryInvitation } = await import("./studio/gallery-event-notifications");
+  scheduleGalleryNotification(async () => {
+    await notifyGalleryInvitation({ clientId: created.client.id, eventId: event.id, isNewAccount: true });
+  });
+  return {
+    client: created.client,
+    event,
+    temporaryPassword: created.temporaryPassword,
+    invitationSent: true,
+  };
 }

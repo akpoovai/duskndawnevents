@@ -94,14 +94,14 @@ export function AdminDownloadPermissionPanel({
           {canDecide ? (
             <div className="panel-actions">
               <button type="button" className="panel-button" disabled={busy} onClick={onApprove}>
-                Approve downloads
+                Accept request
               </button>
               <button type="button" className="panel-button-quiet" disabled={busy} onClick={onReject}>
-                Decline request
+                Reject request
               </button>
             </div>
           ) : (
-            <p className="panel-status">An owner reviews download requests.</p>
+            <p className="panel-status">A staff member can review this request from the gallery workspace.</p>
           )}
         </section>
       )}

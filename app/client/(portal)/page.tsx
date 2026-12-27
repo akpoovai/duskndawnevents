@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { formatGalleryExpiryLabel, galleryExpiryStatus } from "../../lib/studio/gallery-expiry-display";
 import { usePortalContext } from "../../components/panel/portal";
 import "./client-home.css";
 
@@ -15,6 +16,7 @@ type GalleryCard = {
   selectionsLocked: boolean;
   selectionEnabled: boolean;
   selectionCompletedAt: number | null;
+  galleryExpiryDate?: string;
 };
 
 function formatDay(value: string) {
@@ -93,12 +95,22 @@ export default function ClientHomePage() {
               const showProgress = gallery.selectionEnabled || limit > 0;
               const percent = limit > 0 ? Math.min(100, Math.round((selected / limit) * 100)) : 0;
               const when = formatDay(gallery.date);
+              const expiry = gallery.galleryExpiryDate?.trim() ?? "";
+              const expiryLabel = expiry ? formatGalleryExpiryLabel(expiry) : "";
+              const expiryTone = expiry ? galleryExpiryStatus(expiry) : "none";
               return (
                 <Link className="client-gallery-card" href={`/client/events/${gallery.id}`} key={gallery.id}>
                   <div>
                     <h3>{gallery.name}</h3>
                     {when ? <p className="client-gallery-date">{when}</p> : null}
+                    {expiryLabel ? <p className="client-gallery-date">Access until {expiryLabel}</p> : null}
                     <span className={`client-gallery-status client-gallery-status--${status.tone}`}>{status.label}</span>
+                    {expiryTone === "expiring_soon" ? (
+                      <span className="client-gallery-status client-gallery-status--closed">Expiring soon</span>
+                    ) : null}
+                    {expiryTone === "expired" ? (
+                      <span className="client-gallery-status client-gallery-status--closed">Expired</span>
+                    ) : null}
                   </div>
                   <div className="client-gallery-foot">
                     {showProgress ? (
