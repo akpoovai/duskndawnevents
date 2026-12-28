@@ -3,15 +3,15 @@ import { deleteClientRecord, getClientRecord, updateClientRecord } from "../../.
 
 export async function GET(request: Request, context: { params: Promise<{ recordId: string }> }) {
   const { recordId } = await context.params;
-  return handlePlatform(() => getClientRecord(request, recordId));
+  return handlePlatform(request, () => getClientRecord(request, recordId));
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ recordId: string }> }) {
   const { recordId } = await context.params;
-  return handlePlatform(async () => updateClientRecord(request, recordId, await readJson(request)));
+  return handlePlatform(request, async () => updateClientRecord(request, recordId, await readJson(request)));
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ recordId: string }> }) {
   const { recordId } = await context.params;
-  return handlePlatform(() => deleteClientRecord(request, recordId));
+  return handlePlatform(request, () => deleteClientRecord(request, recordId));
 }

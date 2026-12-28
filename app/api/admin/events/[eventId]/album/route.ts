@@ -3,7 +3,7 @@ import { handlePlatform, ownedEvent, readJson } from "../../../../../lib/studio/
 
 export async function GET(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await ownedEvent(request, eventId);
     const album = await getOrCreateAlbum(eventId);
     const designUrl = album.designKey ? await albumDesignUrl(album.designKey) : null;
@@ -13,7 +13,7 @@ export async function GET(request: Request, context: { params: Promise<{ eventId
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await ownedEvent(request, eventId);
     const body = await readJson(request);
     const action = String((body as { action?: unknown }).action ?? "presign");

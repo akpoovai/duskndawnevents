@@ -7,7 +7,7 @@ import {
 import { requireClientSession } from "../../../lib/studio/session";
 
 export async function GET(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const session = await requireClientSession(request);
     const [items, unread] = await Promise.all([
       listClientPortalNotifications(session.uid),
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const session = await requireClientSession(request);
     const count = await markAllClientNotificationsRead(session.uid);
     return { updated: count };

@@ -34,6 +34,48 @@ function HeartGlyph({ active }: { active: boolean }) {
   );
 }
 
+function ReplaceGlyph() {
+  return (
+    <svg className="photo-icon-glyph" width="20" height="20" viewBox="0 0 24 24" aria-hidden>
+      <path
+        d="M4 12a8 8 0 0 1 13.3-5.9M20 12a8 8 0 0 1-13.3 5.9"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      <path d="M15 6h4.5V1.5M9 18H4.5v4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function TrashGlyph() {
+  return (
+    <svg className="photo-icon-glyph" width="20" height="20" viewBox="0 0 24 24" aria-hidden>
+      <path d="M4 6h16M9 6V4.5h6V6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M7 6l.9 14h8.2l.9-14"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M10 10v7M14 10v7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function DownloadGlyph() {
+  return (
+    <svg className="photo-icon-glyph" width="20" height="20" viewBox="0 0 24 24" aria-hidden>
+      <path d="M12 4v11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="m7 11 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M5 19h14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function SelectGlyph({ active }: { active: boolean }) {
   return (
     <svg className="photo-icon-glyph" width="22" height="22" viewBox="0 0 24 24" aria-hidden>
@@ -63,6 +105,8 @@ export function MediaGrid({
   onMove,
   onFinal,
   subGalleries,
+  staffPhotoManagement,
+  onReplaceFile,
 }: {
   items: MediaRecord[];
   call: Call;
@@ -70,10 +114,12 @@ export function MediaGrid({
   downloads?: boolean;
   compactIcons?: boolean;
   showSelectionBadges?: boolean;
+  staffPhotoManagement?: boolean;
   onSelect?: (assetId: string, selected: boolean) => Promise<void>;
   onFavourite?: (assetId: string, favourite: boolean) => Promise<void>;
   onDelete?: (assetId: string) => Promise<void>;
   onReplace?: (assetId: string) => void;
+  onReplaceFile?: (assetId: string, file: File) => Promise<void>;
   onMove?: (assetId: string, subGalleryId: string) => Promise<void>;
   onFinal?: (assetId: string, include: boolean) => Promise<void>;
   subGalleries?: { id: string; name: string }[];
@@ -87,9 +133,14 @@ export function MediaGrid({
   const [lightbox, setLightbox] = useState<{ assetId: string; src: string } | null>(null);
   const [playback, setPlayback] = useState<{ assetId: string; src: string; error: string } | null>(null);
   const [busy, setBusy] = useState("");
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
   const [visible, setVisible] = useState(24);
   const [pendingDelete, setPendingDelete] = useState<MediaRecord | null>(null);
+  const replaceInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceTargetRef = useRef<string | null>(null);
   const shown = items.slice(0, visible);
+  const iconBar = compactIcons || staffPhotoManagement;
+  const clientCompactOverlay = compactIcons && !staffPhotoManagement;
   const pageKey = shown.map((item) => `${item.assetId}:${item.contentType}`).join("|");
 
   const originalUrl = useCallback(
@@ -261,9 +312,31 @@ export function MediaGrid({
     };
   }, []);
 
-  async function download(assetId: string) {
-    const data = await call(`/api/media/${assetId}?download=1`);
-    window.location.href = String(data.url);
+  async function downloadAsset(assetId: string) {
+    setBusy(assetId);
+    setDownloadErrors((current) => {
+      const next = { ...current };
+      delete next[assetId];
+      return next;
+    });
+    try {
+      const data = await call(`/api/media/${assetId}?download=1`);
+      const url = String(data.url);
+      const filename = String((data as { filename?: string }).filename ?? "download");
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.rel = "noopener";
+      link.target = "_blank";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : "This file could not be downloaded.";
+      setDownloadErrors((current) => ({ ...current, [assetId]: message }));
+    } finally {
+      setBusy("");
+    }
   }
 
   const current = open === null ? null : shown[open];
@@ -321,52 +394,177 @@ export function MediaGrid({
     };
   }, [lightbox]);
 
+  function openReplacePicker(assetId: string) {
+    replaceTargetRef.current = assetId;
+    replaceInputRef.current?.click();
+  }
+
   return (
     <>
+      {staffPhotoManagement && onReplaceFile && (
+        <input
+          ref={replaceInputRef}
+          type="file"
+          className="visually-hidden"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            const assetId = replaceTargetRef.current;
+            event.target.value = "";
+            replaceTargetRef.current = null;
+            if (!file || !assetId) return;
+            setBusy(assetId);
+            void onReplaceFile(assetId, file)
+              .catch(() => undefined)
+              .finally(() => setBusy(""));
+          }}
+        />
+      )}
       <div className="photo-grid" ref={gridRef}>
         {shown.map((item, index) => (
-          <article className={`photo-card${compactIcons ? " photo-card--icons" : ""}`} key={item.assetId}>
-            <button onClick={() => setOpen(index)} aria-label={`Open ${item.filename}`}>
-              {urls[item.assetId] ? (
-                <img
-                  src={urls[item.assetId]}
-                  alt={item.filename}
-                  onError={() => {
-                    if (item.contentType.startsWith("video/") || !urls[item.assetId]?.startsWith("blob:")) return;
-                    originalUrl(item.assetId)
-                      .then((url) => {
-                        setUrls((current) => {
-                          const previous = current[item.assetId];
-                          if (previous?.startsWith("blob:")) URL.revokeObjectURL(previous);
-                          return { ...current, [item.assetId]: url };
-                        });
-                      })
-                      .catch(() => undefined);
-                  }}
-                />
-              ) : urlErrors[item.assetId] ? (
-                <span className="panel-error">{urlErrors[item.assetId]}</span>
-              ) : (
-                <span className="panel-status">Loading</span>
-              )}
-              {showSelectionBadges && (
-                <div className="photo-badge-stack" aria-hidden={compactIcons ? true : undefined}>
-                  {item.favourite ? (
-                    <span className="photo-state-badge photo-state-badge--heart" title="Favourite" aria-label="Favourite">
-                      ♥
-                    </span>
-                  ) : null}
-                  {item.selected ? (
-                    <span className="photo-state-badge photo-state-badge--select" title="Album selection" aria-label="Album selection">
-                      ✓
-                    </span>
-                  ) : null}
+          <article
+            className={`photo-card${iconBar ? " photo-card--icons" : ""}${staffPhotoManagement ? " photo-card--staff-manage" : ""}${clientCompactOverlay ? " photo-card--client-actions" : ""}`}
+            key={item.assetId}
+          >
+            <div
+              className={
+                staffPhotoManagement || clientCompactOverlay
+                  ? `photo-card-media${clientCompactOverlay ? " photo-card-media--client" : ""}`
+                  : undefined
+              }
+            >
+              <button onClick={() => setOpen(index)} aria-label={`Open ${item.filename}`}>
+                {urls[item.assetId] ? (
+                  <img
+                    src={urls[item.assetId]}
+                    alt={item.filename}
+                    onError={() => {
+                      if (item.contentType.startsWith("video/") || !urls[item.assetId]?.startsWith("blob:")) return;
+                      originalUrl(item.assetId)
+                        .then((url) => {
+                          setUrls((current) => {
+                            const previous = current[item.assetId];
+                            if (previous?.startsWith("blob:")) URL.revokeObjectURL(previous);
+                            return { ...current, [item.assetId]: url };
+                          });
+                        })
+                        .catch(() => undefined);
+                    }}
+                  />
+                ) : urlErrors[item.assetId] ? (
+                  <span className="panel-error">{urlErrors[item.assetId]}</span>
+                ) : (
+                  <span className="panel-status">Loading</span>
+                )}
+                {showSelectionBadges && (
+                  <div className="photo-badge-stack" aria-hidden={compactIcons ? true : undefined}>
+                    {item.favourite ? (
+                      <span className="photo-state-badge photo-state-badge--heart" title="Favourite" aria-label="Favourite">
+                        ♥
+                      </span>
+                    ) : null}
+                    {item.selected ? (
+                      <span className="photo-state-badge photo-state-badge--select" title="Album selection" aria-label="Album selection">
+                        ✓
+                      </span>
+                    ) : null}
+                  </div>
+                )}
+              </button>
+              {staffPhotoManagement && (onReplaceFile || onDelete) ? (
+                <div className="photo-icon-bar photo-icon-bar--overlay" role="toolbar" aria-label={`Actions for ${item.filename}`}>
+                  {onReplaceFile && item.contentType.startsWith("image/") && (
+                    <button
+                      type="button"
+                      className="photo-icon photo-icon--replace"
+                      disabled={busy === item.assetId}
+                      title="Replace photograph"
+                      aria-label="Replace photograph"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openReplacePicker(item.assetId);
+                      }}
+                    >
+                      <ReplaceGlyph />
+                    </button>
+                  )}
+                  {onDelete && (
+                    <button
+                      type="button"
+                      className="photo-icon photo-icon--delete"
+                      disabled={busy === item.assetId}
+                      title="Delete photograph"
+                      aria-label="Delete photograph"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setPendingDelete(item);
+                      }}
+                    >
+                      <TrashGlyph />
+                    </button>
+                  )}
                 </div>
-              )}
-            </button>
-            {compactIcons ? (
+              ) : null}
+              {clientCompactOverlay ? (
+                <div className="photo-icon-bar photo-icon-bar--overlay photo-icon-bar--client" role="toolbar" aria-label={`Actions for ${item.filename}`}>
+                  {onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
+                    <button
+                      type="button"
+                      className={`photo-icon photo-icon--heart${item.favourite ? " is-on" : ""}`}
+                      disabled={busy === item.assetId}
+                      title={item.favourite ? "Remove favourite" : "Favourite"}
+                      aria-label={item.favourite ? "Remove favourite" : "Favourite"}
+                      onClick={async (event) => {
+                        event.stopPropagation();
+                        setBusy(item.assetId);
+                        await onFavourite(item.assetId, !item.favourite).finally(() => setBusy(""));
+                      }}
+                    >
+                      <HeartGlyph active={Boolean(item.favourite)} />
+                    </button>
+                  )}
+                  {selectable && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
+                    <button
+                      type="button"
+                      className={`photo-icon photo-icon--select${item.selected ? " is-on" : ""}`}
+                      disabled={busy === item.assetId}
+                      title={item.selected ? "Unselect for album" : "Select for album"}
+                      aria-label={item.selected ? "Unselect for album" : "Select for album"}
+                      onClick={async (event) => {
+                        event.stopPropagation();
+                        setBusy(item.assetId);
+                        await onSelect?.(item.assetId, !item.selected).finally(() => setBusy(""));
+                      }}
+                    >
+                      <SelectGlyph active={Boolean(item.selected)} />
+                    </button>
+                  )}
+                  {downloads && item.downloadable !== false && (
+                    <button
+                      type="button"
+                      className="photo-icon photo-icon--download"
+                      disabled={busy === item.assetId}
+                      title={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
+                      aria-label={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void downloadAsset(item.assetId);
+                      }}
+                    >
+                      {busy === item.assetId ? <span className="photo-icon-busy">…</span> : <DownloadGlyph />}
+                    </button>
+                  )}
+                </div>
+              ) : null}
+            </div>
+            {downloadErrors[item.assetId] ? (
+              <p className="photo-download-error panel-error" role="alert">
+                {downloadErrors[item.assetId]}
+              </p>
+            ) : null}
+            {iconBar && !staffPhotoManagement && !compactIcons ? (
               <div className="photo-icon-bar" role="toolbar" aria-label={`Actions for ${item.filename}`}>
-                {onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
+                {!staffPhotoManagement && onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
                   <button
                     type="button"
                     className={`photo-icon photo-icon--heart${item.favourite ? " is-on" : ""}`}
@@ -381,7 +579,7 @@ export function MediaGrid({
                     {compactIcons ? <HeartGlyph active={Boolean(item.favourite)} /> : "♥"}
                   </button>
                 )}
-                {selectable && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
+                {!staffPhotoManagement && selectable && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
                   <button
                     type="button"
                     className={`photo-icon photo-icon--select${item.selected ? " is-on" : ""}`}
@@ -396,22 +594,18 @@ export function MediaGrid({
                     {compactIcons ? <SelectGlyph active={Boolean(item.selected)} /> : "✓"}
                   </button>
                 )}
-                {downloads && item.downloadable !== false && (
+                {!staffPhotoManagement && downloads && item.downloadable !== false && (
                   <button
                     type="button"
                     className="photo-icon photo-icon--download"
                     title={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
                     aria-label={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
-                    onClick={() => download(item.assetId)}
+                    onClick={() => void downloadAsset(item.assetId)}
                   >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-                      <path d="M12 3v12" />
-                      <path d="m7 10 5 5 5-5" />
-                      <path d="M4 20h16" />
-                    </svg>
+                    <DownloadGlyph />
                   </button>
                 )}
-                {onReplace && item.contentType.startsWith("image/") && (
+                {!staffPhotoManagement && onReplace && item.contentType.startsWith("image/") && (
                   <button
                     type="button"
                     className="photo-icon photo-icon--replace"
@@ -419,10 +613,10 @@ export function MediaGrid({
                     aria-label="Replace photo"
                     onClick={() => onReplace(item.assetId)}
                   >
-                    ↻
+                    <ReplaceGlyph />
                   </button>
                 )}
-                {onFinal && item.contentType.startsWith("image/") && (
+                {!staffPhotoManagement && onFinal && item.contentType.startsWith("image/") && (
                   <button
                     type="button"
                     className={`photo-icon${item.finalState === "current" ? " is-on" : ""}`}
@@ -437,7 +631,7 @@ export function MediaGrid({
                     {item.finalState === "current" ? "−" : "+"}
                   </button>
                 )}
-                {onDelete && (
+                {!staffPhotoManagement && onDelete && (
                   <button
                     type="button"
                     className="photo-icon photo-icon--delete"
@@ -445,11 +639,11 @@ export function MediaGrid({
                     aria-label="Delete"
                     onClick={() => setPendingDelete(item)}
                   >
-                    ×
+                    <TrashGlyph />
                   </button>
                 )}
               </div>
-            ) : (
+            ) : !staffPhotoManagement ? (
               <>
                 {item.favourite && <span className="selected-mark">♥</span>}
                 {item.selected && <span className="selected-mark">Selected</span>}
@@ -493,7 +687,7 @@ export function MediaGrid({
                     </select>
                   )}
                   {downloads && item.downloadable !== false && (
-                    <button className="panel-button-quiet" onClick={() => download(item.assetId)}>
+                    <button className="panel-button-quiet" onClick={() => void downloadAsset(item.assetId)}>
                       Download
                     </button>
                   )}
@@ -522,7 +716,7 @@ export function MediaGrid({
                   )}
                 </div>
               </>
-            )}
+            ) : null}
           </article>
         ))}
       </div>

@@ -15,7 +15,7 @@ export async function GET(request: Request) {
       const url = await documentDownloadUrl(match.key, match.name);
       return Response.json({ url });
     }
-    return handlePlatform(() => listClientDocuments(session.uid, false));
+    return handlePlatform(request, () => listClientDocuments(session.uid, false));
   } catch (error) {
     return platformErrorResponse(error);
   }

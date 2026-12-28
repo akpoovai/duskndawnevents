@@ -20,8 +20,10 @@ import {
 } from "../../../../../../components/panel/client-selection-views";
 import { MediaGrid, type MediaRecord } from "../../../../../../components/panel/media-grid";
 import { usePortalContext } from "../../../../../../components/panel/portal";
+import { newQueueIdempotencyKey } from "../../../../../../lib/upload-queue-keys";
+import { runGalleryUpload } from "../../../../../../lib/upload-queue-client";
 import { createPhotosUploadNotifier } from "../../../../../../lib/studio/debounced-photos-notify";
-import { applyLoadedFolderMedia, folderSelectionState, mediaForFolder, resolveSelectedFolder } from "../../../../../../lib/studio/view-state";
+import { applyLoadedFolderMedia, resolveSelectedFolder } from "../../../../../../lib/studio/view-state";
 import "./client-gallery.css";
 
 type Workspace = {
@@ -79,7 +81,7 @@ type StaffAssignmentState = {
 export default function ManageClientGalleryPage() {
   const params = useParams<{ clientId: string; eventId: string }>();
   const searchParams = useSearchParams();
-  const { call, session, user } = usePortalContext();
+  const { call, session } = usePortalContext();
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [media, setMedia] = useState<MediaRecord[]>([]);
   const [subGalleryId, setSubGalleryId] = useState("main");
@@ -99,8 +101,6 @@ export default function ManageClientGalleryPage() {
   const [message, setMessage] = useState("");
   const [saving, setSaving] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
-  const [zipBusy, setZipBusy] = useState(false);
-  const [replaceAssetId, setReplaceAssetId] = useState<string | null>(null);
   const [favLimit, setFavLimit] = useState(50);
   const [selLimit, setSelLimit] = useState(50);
   const [galleryExpiry, setGalleryExpiry] = useState("");
@@ -123,9 +123,17 @@ export default function ManageClientGalleryPage() {
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
-    const data = await call(`/api/admin/manage-clients/${params.clientId}/events/${params.eventId}`);
+    const requestedFolderId = selectedFolderRef.current;
+    const folderQuery = requestedFolderId
+      ? `?folder=${encodeURIComponent(requestedFolderId)}`
+      : "?folder=main";
+    const [workspaceData, finalData, staffData] = await Promise.all([
+      call(`/api/admin/manage-clients/${params.clientId}/events/${params.eventId}${folderQuery}`),
+      call(`/api/admin/events/${params.eventId}/final-photographs`),
+      session?.role === "owner" ? call(`/api/admin/events/${params.eventId}/members`) : Promise.resolve(null),
+    ]);
     if (seq !== loadSeq.current) return;
-    const ws = data as unknown as Workspace;
+    const ws = workspaceData as unknown as Workspace & { folderMedia?: MediaRecord[] };
     setWorkspace(ws);
     setFavLimit(ws.stats.favouriteLimit);
     setSelLimit(ws.stats.selectionLimit);
@@ -135,15 +143,6 @@ export default function ManageClientGalleryPage() {
       selectedFolderRef.current = resolved;
       setSubGalleryId(resolved);
     }
-    const requestedFolderId = selectedFolderRef.current;
-    const [eventData, finalData, staffData] = await Promise.all([
-      call(`/api/admin/events/${params.eventId}`),
-      call(`/api/admin/events/${params.eventId}/final-photographs`),
-      session?.role === "owner"
-        ? call(`/api/admin/events/${params.eventId}/members`)
-        : Promise.resolve(null),
-    ]);
-    if (seq !== loadSeq.current) return;
     setFinals(finalData as unknown as FinalList);
     setStaffAssignment(
       staffData
@@ -153,44 +152,32 @@ export default function ManageClientGalleryPage() {
           }
         : null,
     );
-    const allMedia = (eventData.media as MediaRecord[]) ?? [];
-    const counts: Record<string, number> = {};
-    for (const item of allMedia) {
-      if (item.status && item.status !== "completed") continue;
-      const folderId = item.subGalleryId ?? "main";
-      counts[folderId] = (counts[folderId] ?? 0) + 1;
-    }
-    setFolderCounts(counts);
-    const finalById = new Map(
-      ((finalData as unknown as FinalList).photographs ?? []).map((photo) => [photo.assetId, photo]),
-    );
+    const folderMedia = ws.folderMedia ?? [];
+    setFolderCounts((current) => ({
+      ...current,
+      [selectedFolderRef.current]: folderMedia.length || current[selectedFolderRef.current] || 0,
+    }));
     const nextMedia = applyLoadedFolderMedia({
       requestId: seq,
       latestRequestId: loadSeq.current,
       requestedFolderId,
       selectedFolderId: selectedFolderRef.current,
-      items: mediaForFolder(allMedia, selectedFolderRef.current).map((item) => {
-        const finalPhoto = finalById.get(item.assetId);
-        return {
-          assetId: item.assetId,
-          filename: item.filename,
-          contentType: item.contentType,
-          subGalleryId: item.subGalleryId,
-          selected: item.selected,
-          favourite: item.favourite,
-          finalState: finalPhoto?.deliverable ? ("current" as const) : finalPhoto ? ("needs_review" as const) : undefined,
-        };
-      }),
+      items: folderMedia.map((item) => ({
+        assetId: item.assetId,
+        filename: item.filename,
+        contentType: item.contentType,
+        subGalleryId: item.subGalleryId,
+        selected: item.selected,
+        favourite: item.favourite,
+      })),
     });
     if (nextMedia) setMedia(nextMedia);
   }, [call, params.clientId, params.eventId, session]);
 
   function selectFolder(folderId: string) {
-    const next = folderSelectionState(media, folderId, selectedFolderRef.current);
-    if (!next.changed) return;
-    selectedFolderRef.current = next.folderId;
-    setSubGalleryId(next.folderId);
-    setMedia(next.items);
+    if (folderId === selectedFolderRef.current) return;
+    selectedFolderRef.current = folderId;
+    setSubGalleryId(folderId);
     load().catch((reason) => setError(reason.message));
   }
 
@@ -230,39 +217,6 @@ export default function ManageClientGalleryPage() {
     }
   }
 
-  async function downloadSelectedZip() {
-    if (!user) throw new Error("Sign in required.");
-    setZipBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      const token = await user.getIdToken();
-      const response = await fetch(
-        `/api/admin/manage-clients/${params.clientId}/events/${params.eventId}/selections/export`,
-        { headers: { authorization: `Bearer ${token}` }, cache: "no-store" },
-      );
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error((data as { error?: string }).error || "Could not export selected photos.");
-      }
-      const blob = await response.blob();
-      const dispo = response.headers.get("content-disposition") ?? "";
-      const match = /filename="([^"]+)"/.exec(dispo);
-      const filename = match?.[1] ?? "selected-photos.zip";
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(url);
-      setMessage("Selected photos downloaded as a ZIP file.");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not export selected photos.");
-    } finally {
-      setZipBusy(false);
-    }
-  }
-
   async function resolveDownload(decision: "approve" | "reject") {
     const verb = decision === "approve" ? "approve downloads for this gallery" : "decline this download request";
     if (!window.confirm(`Are you sure you want to ${verb}?`)) return;
@@ -276,6 +230,67 @@ export default function ManageClientGalleryPage() {
       setDownloadBusy(false);
     }
   }
+
+  const deletePhoto = useCallback(
+    async (assetId: string) => {
+      setError("");
+      const remove = (force = false) =>
+        call(`/api/admin/events/${params.eventId}/media/${assetId}${force ? "?force=1" : ""}`, { method: "DELETE" });
+      try {
+        await remove();
+        setMessage("Photo deleted.");
+      } catch (reason) {
+        const msg = reason instanceof Error ? reason.message : "";
+        if (msg.includes("forced")) {
+          if (!window.confirm(`${msg}\n\nDelete anyway?`)) return;
+          try {
+            await remove(true);
+            setMessage("Photo deleted.");
+          } catch (forceReason) {
+            setError(forceReason instanceof Error ? forceReason.message : "Could not delete photo.");
+            return;
+          }
+        } else {
+          setError(msg || "Could not delete photo.");
+          return;
+        }
+      }
+      await load().catch((reason) => {
+        setError(reason instanceof Error ? reason.message : "Could not refresh the gallery.");
+      });
+    },
+    [call, load, params.eventId],
+  );
+
+  const replacePhoto = useCallback(
+    async (assetId: string, file: File) => {
+      setError("");
+      setMessage("");
+      const control = { aborted: false, pauseRequested: false, abort: () => undefined };
+      try {
+        await runGalleryUpload({
+          eventId: params.eventId,
+          file,
+          subGalleryId,
+          idempotencyKey: newQueueIdempotencyKey(params.eventId),
+          replaceAssetId: assetId,
+          call,
+          control,
+          onAssetId: () => undefined,
+          onProcessing: () => undefined,
+          onProgress: () => undefined,
+        });
+        setMessage("Photo replaced successfully.");
+        photosNotifyRef.current?.();
+        await load();
+      } catch (reason) {
+        const msg = reason instanceof Error ? reason.message : "Could not replace the photograph.";
+        setError(msg);
+        throw reason;
+      }
+    },
+    [call, load, params.eventId, subGalleryId],
+  );
 
   const folders = useMemo(() => workspace?.folders ?? [], [workspace]);
 
@@ -422,13 +437,7 @@ export default function ManageClientGalleryPage() {
             subGalleryId={subGalleryId}
             call={call}
             galleryLocked={stats.selectionsLocked}
-            replaceAssetId={replaceAssetId ?? undefined}
-            onReplaceCancelled={() => setReplaceAssetId(null)}
             onUploaded={() => {
-              if (replaceAssetId) {
-                setReplaceAssetId(null);
-                setMessage("Photo replaced successfully.");
-              }
               photosNotifyRef.current?.();
               load().catch(() => undefined);
             }}
@@ -448,45 +457,9 @@ export default function ManageClientGalleryPage() {
           <MediaGrid
             items={media}
             call={call}
-            downloads
-            onReplace={(assetId) => {
-              setError("");
-              setMessage("");
-              setReplaceAssetId(assetId);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            onFinal={(assetId, include) => setFinal(assetId, include)}
-            onDelete={
-              session?.role === "owner"
-                ? async (assetId) => {
-                    setError("");
-                    const remove = (force = false) =>
-                      call(`/api/admin/events/${params.eventId}/media/${assetId}${force ? "?force=1" : ""}`, { method: "DELETE" });
-                    try {
-                      await remove();
-                      setMessage("Photo deleted.");
-                    } catch (reason) {
-                      const msg = reason instanceof Error ? reason.message : "";
-                      if (msg.includes("forced")) {
-                        if (!window.confirm(`${msg}\n\nDelete anyway?`)) return;
-                        try {
-                          await remove(true);
-                          setMessage("Photo deleted.");
-                        } catch (forceReason) {
-                          setError(forceReason instanceof Error ? forceReason.message : "Could not delete photo.");
-                          return;
-                        }
-                      } else {
-                        setError(msg || "Could not delete photo.");
-                        return;
-                      }
-                    }
-                    await load().catch((reason) => {
-                      setError(reason instanceof Error ? reason.message : "Could not refresh the gallery.");
-                    });
-                  }
-                : undefined
-            }
+            staffPhotoManagement
+            onReplaceFile={replacePhoto}
+            onDelete={deletePhoto}
           />
             )}
           </section>
@@ -506,8 +479,6 @@ export default function ManageClientGalleryPage() {
             items={workspace.selectedMedia}
             call={call}
             submitted={stats.selectionsLocked}
-            downloadZipBusy={zipBusy}
-            onDownloadZip={downloadSelectedZip}
           />
         </div>
       )}
@@ -525,7 +496,7 @@ export default function ManageClientGalleryPage() {
               </div>
             </header>
             {finals.photographs.length === 0 ? (
-              <p className="client-gallery-empty">No final photographs yet. Include a completed gallery photograph from Photos.</p>
+              <p className="client-gallery-empty">No final photographs yet. Manage final photographs from this tab when photos are ready.</p>
             ) : (
               <div className="panel-list">
                 {finals.photographs.map((photo) => (

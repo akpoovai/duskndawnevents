@@ -2,20 +2,20 @@ import { deleteEvent, getEvent, handlePlatform, readJson, unlockSelection, updat
 
 export async function GET(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(() => getEvent(request, eventId));
+  return handlePlatform(request, () => getEvent(request, eventId));
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => updateEvent(request, eventId, await readJson(request)));
+  return handlePlatform(request, async () => updateEvent(request, eventId, await readJson(request)));
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(() => deleteEvent(request, eventId));
+  return handlePlatform(request, () => deleteEvent(request, eventId));
 }
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(() => unlockSelection(request, eventId));
+  return handlePlatform(request, () => unlockSelection(request, eventId));
 }

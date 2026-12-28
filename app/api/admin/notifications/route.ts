@@ -8,7 +8,7 @@ import {
 import { requireStaffSession } from "../../../lib/studio/session";
 
 export async function GET(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     await processDueReminders();
     const [items, unread] = await Promise.all([listAdminNotifications(), unreadNotificationCount()]);
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     await processDueReminders();
     return markAllNotificationsRead();

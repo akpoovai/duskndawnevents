@@ -4,7 +4,7 @@ import { clientEvent, handlePlatform, readJson } from "../../../../../lib/studio
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const { session, event } = await clientEvent(request, eventId);
     if (!clientDownloadPermitted(event)) {
       throw new PlatformError(403, "Download permission has not been approved for this gallery.");

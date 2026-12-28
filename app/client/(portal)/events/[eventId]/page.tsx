@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { GalleryExpiredScreen } from "../../../../components/panel/gallery-expired-screen";
@@ -51,7 +52,7 @@ function formatDay(value: string) {
   }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-type GalleryFilter = "all" | "favourites" | "selected" | "downloads";
+type GalleryFilter = "all" | "favourites" | "selected";
 
 export default function ClientGalleryPage() {
   const params = useParams<{ eventId: string }>();
@@ -64,7 +65,6 @@ export default function ClientGalleryPage() {
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const [albumNotes, setAlbumNotes] = useState("");
   const [designUrl, setDesignUrl] = useState<string | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [locked, setLocked] = useState(false);
   const [expired, setExpired] = useState(false);
   const [expiredMeta, setExpiredMeta] = useState<{ name: string; galleryExpiryDate: string }>({ name: "", galleryExpiryDate: "" });
@@ -172,7 +172,6 @@ export default function ClientGalleryPage() {
     const base = gallery.media;
     if (filter === "favourites") return base.filter((item) => item.favourite);
     if (filter === "selected") return base.filter((item) => item.selected);
-    if (filter === "downloads") return base.filter((item) => item.downloaded);
     return base;
   }, [gallery, filter]);
 
@@ -198,6 +197,7 @@ export default function ClientGalleryPage() {
     );
   }
   const { event } = gallery;
+  const downloadsAllowed = event.downloadsEnabled && downloadStatus === "approved";
   const eventDate = formatDay(event.date);
   const eventLocation = event.location?.trim() ?? "";
   const eventMeta = [eventDate, eventLocation].filter(Boolean).join(" · ");
@@ -277,36 +277,9 @@ export default function ClientGalleryPage() {
                 </button>
               )
             )}
-            {event.downloadsEnabled && downloadStatus === "approved" && (
-              <div className="gallery-actions-menu client-event-menu">
-                <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen}>
-                  Downloads
-                </button>
-                {menuOpen && (
-                  <div className="gallery-actions-dropdown">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const job = await call(`/api/client/events/${params.eventId}/downloads`, {
-                          method: "POST",
-                          body: JSON.stringify({}),
-                        });
-                        const manifest = (job.manifest as { url: string }[]) ?? [];
-                        const note = typeof job.message === "string" ? job.message : "";
-                        setMessage(note || `Prepared ${manifest.length} final photograph links.`);
-                        for (const file of manifest.slice(0, 25)) {
-                          if (file.url) window.open(file.url, "_blank");
-                        }
-                        setMenuOpen(false);
-                        await load();
-                      }}
-                    >
-                      Download final photographs
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+            <Link className="client-event-complete panel-button-quiet" href="/client/selected-photos">
+              Selected Photos
+            </Link>
           </div>
           <label className="client-event-filter">
             View
@@ -314,7 +287,6 @@ export default function ClientGalleryPage() {
               <option value="all">All photos</option>
               <option value="favourites">Favourites</option>
               <option value="selected">Selected for album</option>
-              <option value="downloads">Downloads</option>
             </select>
           </label>
         </div>
@@ -402,18 +374,39 @@ export default function ClientGalleryPage() {
             call={call}
             compactIcons
             selectable={event.selectionEnabled && !event.selectionsLocked}
-            downloads={event.downloadsEnabled && downloadStatus === "approved"}
+            downloads={downloadsAllowed}
             onFavourite={async (assetId, favourite) => {
-              await call(`/api/client/events/${params.eventId}/favourite`, { method: "POST", body: JSON.stringify({ assetId, favourite }) });
-              await load();
+              const data = await call(`/api/client/events/${params.eventId}/favourite`, {
+                method: "POST",
+                body: JSON.stringify({ assetId, favourite }),
+              });
+              setGallery((current) => {
+                if (!current) return current;
+                return {
+                  ...current,
+                  media: current.media.map((item) => (item.assetId === assetId ? { ...item, favourite } : item)),
+                  favouriteCount: Number((data as { favouriteCount?: number }).favouriteCount ?? current.favouriteCount),
+                  remaining: current.remaining,
+                  selectedCount: current.selectedCount,
+                };
+              });
             }}
             onSelect={async (assetId, selected) => {
               try {
-                await call(`/api/client/events/${params.eventId}/selection`, {
+                const data = await call(`/api/client/events/${params.eventId}/selection`, {
                   method: "POST",
                   body: JSON.stringify({ assetId, selected }),
                 });
-                await load();
+                const payload = data as { selectedCount?: number; remaining?: number };
+                setGallery((current) => {
+                  if (!current) return current;
+                  return {
+                    ...current,
+                    media: current.media.map((item) => (item.assetId === assetId ? { ...item, selected } : item)),
+                    selectedCount: Number(payload.selectedCount ?? current.selectedCount),
+                    remaining: Number(payload.remaining ?? current.remaining),
+                  };
+                });
                 setError("");
               } catch (reason) {
                 setError(reason instanceof Error ? reason.message : "Could not update the selection.");

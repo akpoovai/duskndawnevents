@@ -2,9 +2,9 @@ import { createEvent, getEvents, handlePlatform, readJson } from "../../../lib/p
 
 export async function GET(request: Request) {
   const search = new URL(request.url).searchParams.get("q") ?? "";
-  return handlePlatform(() => getEvents(request, search));
+  return handlePlatform(request, () => getEvents(request, search));
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => createEvent(request, await readJson(request)));
+  return handlePlatform(request, async () => createEvent(request, await readJson(request)));
 }

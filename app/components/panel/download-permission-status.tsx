@@ -49,7 +49,7 @@ export function ClientDownloadPermissionBar({
       </div>
       {!permitted && status !== "pending" && (
         <button className={status === "rejected" ? "panel-button-quiet" : "panel-button"} type="button" disabled={busy} onClick={onRequest}>
-          {status === "rejected" ? "Request download permission again" : "Request download permission"}
+          {status === "rejected" ? "Request download again" : "Request download"}
         </button>
       )}
     </section>

@@ -7,7 +7,6 @@ export type UploadQueueStatus =
   | "completed"
   | "failed"
   | "paused"
-  | "skipped"
   | "uncertain";
 
 export type Call = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;

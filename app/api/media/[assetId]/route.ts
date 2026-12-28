@@ -20,5 +20,5 @@ export async function GET(request: Request, context: { params: Promise<{ assetId
     }
   }
   const download = params.get("download") === "1";
-  return handlePlatform(() => mediaUrl(request, assetId, download));
+  return handlePlatform(request, () => mediaUrl(request, assetId, download));
 }

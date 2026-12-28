@@ -2,6 +2,7 @@ import "server-only";
 
 import { adminDb } from "../firebase-admin";
 import { ForbiddenError } from "../auth-server";
+import { cachedEvent, recordFirestoreRead, setCachedEvent } from "../request-firestore-scope";
 import { clientDownloadPermitted, eventFrom, listEvents, ownedEvent, PlatformError, requireStaff, type StudioEvent } from "../platform";
 import { markSelectionCompletionNotificationRead } from "./admin-notifications";
 import { notifyClientPortal } from "./client-portal-notifications";
@@ -12,19 +13,55 @@ export type DownloadPermissionStatus = "none" | "pending" | "approved" | "reject
 
 async function selectedIds(eventId: string) {
   const snapshot = await adminDb.collection("events").doc(eventId).collection("selections").get();
+  recordFirestoreRead("events.selections", snapshot.size);
   return new Set(snapshot.docs.map((doc) => doc.id));
 }
 
 async function favouriteIds(eventId: string) {
   const snapshot = await adminDb.collection("events").doc(eventId).collection("favourites").get();
+  recordFirestoreRead("events.favourites", snapshot.size);
   return new Set(snapshot.docs.map((doc) => doc.id));
 }
 
+async function assetDocsById(eventId: string, assetIds: string[]) {
+  const unique = [...new Set(assetIds.filter((id) => /^[A-Za-z0-9_-]{1,128}$/.test(id)))];
+  if (!unique.length) return [];
+  const collection = adminDb.collection("events").doc(eventId).collection("assets");
+  const docs = [];
+  for (let offset = 0; offset < unique.length; offset += 30) {
+    const chunk = unique.slice(offset, offset + 30);
+    const snaps = await adminDb.getAll(...chunk.map((assetId) => collection.doc(assetId)));
+    recordFirestoreRead("events.assets.getAll", snaps.length);
+    docs.push(...snaps);
+  }
+  return docs;
+}
+
+function mediaSummary(
+  doc: { id: string; data: () => Record<string, unknown> | undefined },
+  selections: Set<string>,
+  favourites: Set<string>,
+) {
+  return {
+    assetId: doc.id,
+    filename: String(doc.data()?.originalFilename ?? ""),
+    contentType: String(doc.data()?.contentType ?? "image/jpeg"),
+    subGalleryId: String(doc.data()?.subGalleryId ?? "main"),
+    selected: selections.has(doc.id),
+    favourite: favourites.has(doc.id),
+  };
+}
+
 export async function requireClientEvent(clientId: string, eventId: string) {
+  const cached = cachedEvent<ReturnType<typeof eventFrom>>(eventId);
+  if (cached && cached.clientId === clientId) return cached;
   const snap = await adminDb.collection("events").doc(eventId).get();
+  recordFirestoreRead("events.doc", snap.exists ? 1 : 0);
   if (!snap.exists) throw new PlatformError(404, "Event was not found.");
   if (String(snap.data()?.clientId ?? "") !== clientId) throw new PlatformError(404, "Event was not found.");
-  return eventFrom(eventId, snap.data() ?? {});
+  const event = eventFrom(eventId, snap.data() ?? {});
+  setCachedEvent(eventId, event);
+  return event;
 }
 
 export async function listManageClientsEnhanced(request: Request) {
@@ -33,6 +70,7 @@ export async function listManageClientsEnhanced(request: Request) {
   const statusFilter = url.searchParams.get("status");
   const view = url.searchParams.get("view") === "archived" ? "archived" : "active";
   const clients = await adminDb.collection("clients").get();
+  recordFirestoreRead("clients.list", clients.size);
   const events = await listEvents();
   const rows = await Promise.all(
     clients.docs.map(async (doc) => {
@@ -81,45 +119,54 @@ export async function listManageClientsEnhanced(request: Request) {
   };
 }
 
-export async function getGalleryWorkspace(request: Request, clientId: string, eventId: string) {
+export async function getGalleryWorkspace(
+  request: Request,
+  clientId: string,
+  eventId: string,
+  options?: { folderId?: string },
+) {
   await requireStaff(request);
   const event = await requireClientEvent(clientId, eventId);
   const clientSnap = await adminDb.collection("clients").doc(clientId).get();
+  recordFirestoreRead("clients.doc", clientSnap.exists ? 1 : 0);
   const clientName = String(clientSnap.data()?.name ?? "").trim() || event.name || "Client";
   const [folders, selections, favourites] = await Promise.all([
     listSubGalleries(eventId),
     selectedIds(eventId),
     favouriteIds(eventId),
   ]);
-  const assetsSnap = await adminDb.collection("events").doc(eventId).collection("assets").where("status", "==", "completed").get();
-  const selectedMedia = assetsSnap.docs
+  const unionIds = [...new Set([...selections, ...favourites])];
+  const summaryDocs = await assetDocsById(eventId, unionIds);
+  const selectedMedia = summaryDocs
     .filter((doc) => selections.has(doc.id))
-    .map((doc) => ({
-      assetId: doc.id,
-      filename: String(doc.data().originalFilename ?? ""),
-      contentType: String(doc.data().contentType ?? "image/jpeg"),
-      subGalleryId: String(doc.data().subGalleryId ?? "main"),
-      selected: true,
-      favourite: favourites.has(doc.id),
-    }))
+    .map((doc) => mediaSummary(doc, selections, favourites))
     .sort((a, b) => a.filename.localeCompare(b.filename));
-  const favouriteMedia = assetsSnap.docs
+  const favouriteMedia = summaryDocs
     .filter((doc) => favourites.has(doc.id))
-    .map((doc) => ({
-      assetId: doc.id,
-      filename: String(doc.data().originalFilename ?? ""),
-      contentType: String(doc.data().contentType ?? "image/jpeg"),
-      subGalleryId: String(doc.data().subGalleryId ?? "main"),
-      favourite: true,
-      selected: selections.has(doc.id),
-    }))
+    .map((doc) => mediaSummary(doc, selections, favourites))
     .sort((a, b) => a.filename.localeCompare(b.filename));
+
+  let folderMedia: ReturnType<typeof mediaSummary>[] = [];
+  const folderId = options?.folderId?.trim();
+  if (folderId) {
+    const assets = adminDb.collection("events").doc(eventId).collection("assets");
+    const folderSnap = await assets
+      .where("status", "==", "completed")
+      .where("subGalleryId", "==", folderId)
+      .get();
+    recordFirestoreRead("events.assets.folder", folderSnap.size);
+    folderMedia = folderSnap.docs
+      .map((doc) => mediaSummary(doc, selections, favourites))
+      .sort((a, b) => a.filename.localeCompare(b.filename));
+  }
+
   return {
     event,
     clientName,
     folders,
+    folderMedia,
     stats: {
-      photoCount: assetsSnap.size,
+      photoCount: event.mediaCount,
       favouriteCount: favourites.size,
       favouriteLimit: event.favouriteLimit,
       favouriteRemaining: Math.max(0, event.favouriteLimit - favourites.size),
@@ -237,28 +284,22 @@ export async function clientRequestDownload(request: Request, eventId: string, c
   if (clientDownloadPermitted(event)) {
     throw new PlatformError(409, "Downloads are already approved for this gallery.");
   }
-  const now = Date.now();
-  await adminDb.collection("events").doc(eventId).update({
-    downloadPermissionStatus: "pending",
-    downloadRequestAt: now,
-    downloadResolvedAt: null,
-    downloadResolvedBy: null,
-    downloadsEnabled: false,
-    updatedAt: now,
-  });
+  const { beginSelectionDownloadRequest } = await import("./selection-downloads");
+  const submitted = await beginSelectionDownloadRequest(eventId, clientId);
+  const now = submitted.requestedAt;
   const clientSnap = await adminDb.collection("clients").doc(clientId).get();
   const clientName = String(clientSnap.data()?.name ?? "Client");
   await adminDb.collection("adminNotifications").add({
     type: "reminder",
     reminderId: eventId,
     title: "Download permission requested",
-    message: `${clientName} requested download access for “${event.name}”.`,
+    message: `${clientName} requested download access for ${submitted.count} photograph(s) in “${event.name}”.`,
     date: "",
     notifyAt: now,
     read: false,
     readAt: null,
     createdAt: now,
-    href: `/admin/manage-clients/${clientId}/events/${eventId}`,
+    href: `/admin/download-requests?event=${eventId}`,
   });
   await logActivity({
     type: "download_request_submitted",
@@ -271,7 +312,11 @@ export async function clientRequestDownload(request: Request, eventId: string, c
   scheduleGalleryNotification(() =>
     notifyDownloadRequestedEmailWhatsApp({ clientId, eventId, requestedAt: now }),
   );
-  return { downloadPermissionStatus: "pending" as const, downloadRequestAt: now };
+  return {
+    downloadPermissionStatus: "pending" as const,
+    downloadRequestAt: now,
+    requestedPhotoCount: submitted.count,
+  };
 }
 
 export async function staffResolveDownload(
@@ -288,6 +333,8 @@ export async function staffResolveDownload(
   }
   const now = Date.now();
   const approved = decision === "approve";
+  const { resolveSelectionDownloadApprovals } = await import("./selection-downloads");
+  await resolveSelectionDownloadApprovals(eventId, decision);
   await adminDb.collection("events").doc(eventId).update({
     downloadPermissionStatus: approved ? "approved" : "rejected",
     downloadsEnabled: approved,

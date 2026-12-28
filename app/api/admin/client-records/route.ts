@@ -3,9 +3,9 @@ import { clearClientRecords, listClientRecords } from "../../../lib/studio/clien
 
 export async function GET(request: Request) {
   const search = new URL(request.url).searchParams.get("q") ?? "";
-  return handlePlatform(() => listClientRecords(request, search));
+  return handlePlatform(request, () => listClientRecords(request, search));
 }
 
 export async function DELETE(request: Request) {
-  return handlePlatform(() => clearClientRecords(request));
+  return handlePlatform(request, () => clearClientRecords(request));
 }

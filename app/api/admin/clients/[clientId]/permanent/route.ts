@@ -3,5 +3,5 @@ import { permanentlyDeleteClient } from "../../../../../lib/studio/permanent-del
 
 export async function DELETE(request: Request, context: { params: Promise<{ clientId: string }> }) {
   const { clientId } = await context.params;
-  return handlePlatform(async () => permanentlyDeleteClient(request, clientId, await readJson(request)));
+  return handlePlatform(request, async () => permanentlyDeleteClient(request, clientId, await readJson(request)));
 }

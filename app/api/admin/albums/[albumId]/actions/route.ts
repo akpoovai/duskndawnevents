@@ -10,7 +10,7 @@ import { requireStaffSession } from "../../../../../lib/studio/session";
 
 export async function POST(request: Request, context: { params: Promise<{ albumId: string }> }) {
   const { albumId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const session = await requireStaffSession(request);
     const body = (await readJson(request)) as { action?: unknown; reason?: unknown; productionStatus?: unknown };
     const action = String(body.action ?? "");

@@ -7,7 +7,7 @@ import { getR2BucketName, r2Client, r2IsDisabled } from "../r2";
 import { ForbiddenError } from "../auth-server";
 import { assertClientGalleryUnlocked, clientDownloadPermitted, eventFrom } from "../platform";
 import { logActivity } from "./activity";
-import { prepareFinalDownloadSet, type ExcludedFinalDownload } from "./final-photographs";
+import { prepareSelectedDownloadSet, type ExcludedSelectedDownload } from "./selection-downloads";
 
 export type DownloadJob = {
   id: string;
@@ -17,7 +17,7 @@ export type DownloadJob = {
   subGalleryId: string | null;
   status: "ready" | "failed";
   manifest: { assetId: string; url: string; filename: string }[];
-  excluded: ExcludedFinalDownload[];
+  excluded: ExcludedSelectedDownload[];
   createdAt: number;
   expiresAt: number;
   error: string | null;
@@ -49,7 +49,7 @@ export async function createDownloadJob(input: { eventId: string; clientId: stri
   if (!clientDownloadPermitted(event)) {
     throw new ForbiddenError("Download permission has not been approved for this gallery.");
   }
-  const prepared = await prepareFinalDownloadSet(input.eventId);
+  const prepared = await prepareSelectedDownloadSet(input.eventId);
   const manifest = await Promise.all(
     prepared.files.map(async (file) => ({
       assetId: file.assetId,
@@ -84,7 +84,7 @@ export async function createDownloadJob(input: { eventId: string; clientId: stri
   const job = {
     eventId: input.eventId,
     clientId: input.clientId,
-    type: "final" as const,
+    type: "selected" as const,
     subGalleryId: null,
     status: "ready" as const,
     manifest,
@@ -93,11 +93,11 @@ export async function createDownloadJob(input: { eventId: string; clientId: stri
     expiresAt: now + 24 * 60 * 60 * 1000,
     error:
       manifest.length > 500
-        ? "More than 500 final photographs: download in batches. Server-side ZIP is not used."
+        ? "More than 500 photographs: download in batches. Server-side ZIP is not used."
         : null,
     message:
       manifest.length === 0
-        ? "There are no final photographs available for download."
+        ? "There are no approved selected photographs available for download."
         : prepared.excluded.length > 0
           ? "Some photographs were left out because they are no longer approved for download."
           : null,

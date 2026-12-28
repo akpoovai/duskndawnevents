@@ -95,4 +95,33 @@ describe("isolated mocked R2 browser upload reliability", () => {
     expect((await fetch(String(body.url), { method: "HEAD" })).status).toBe(404);
     expect((await api(`/api/uploads/${body.assetId}/complete`, ownerToken, { method: "POST" })).status).toBe(409);
   });
+
+  it("creates independent assets for the same filename and bytes with different idempotency keys", async () => {
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const first = await start("same-name.jpg", bytes.length, `dup-a-${stamp}`);
+    const firstBody = (await first.json()) as { assetId?: string; url?: string };
+    expect(first.status).toBe(200);
+
+    const second = await start("same-name.jpg", bytes.length, `dup-b-${stamp}`);
+    const secondBody = (await second.json()) as { assetId?: string; url?: string };
+    expect(second.status).toBe(200);
+    expect(secondBody.assetId).not.toBe(firstBody.assetId);
+    expect(firstBody.url).not.toBe(secondBody.url);
+
+    for (const body of [firstBody, secondBody]) {
+      const put = await fetch(String(body.url), {
+        method: "PUT",
+        headers: { "content-type": "image/jpeg" },
+        body: bytes,
+      });
+      expect(put.status).toBe(200);
+      expect((await api(`/api/uploads/${body.assetId}/complete`, ownerToken, { method: "POST" })).status).toBe(200);
+    }
+
+    const firstKey = `events/${eventId}/originals/${firstBody.assetId}.jpg`;
+    const secondKey = `events/${eventId}/originals/${secondBody.assetId}.jpg`;
+    expect(firstKey).not.toBe(secondKey);
+    expect((await fetch(`http://127.0.0.1:3100/api/test-r2-upload/${firstKey}`, { method: "HEAD" })).status).toBe(200);
+    expect((await fetch(`http://127.0.0.1:3100/api/test-r2-upload/${secondKey}`, { method: "HEAD" })).status).toBe(200);
+  });
 });

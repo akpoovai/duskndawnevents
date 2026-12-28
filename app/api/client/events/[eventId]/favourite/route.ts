@@ -2,5 +2,5 @@ import { handlePlatform, readJson, toggleFavourite } from "../../../../../lib/pl
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => toggleFavourite(request, eventId, await readJson(request)));
+  return handlePlatform(request, async () => toggleFavourite(request, eventId, await readJson(request)));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { idempotencyKeyFromFingerprint } from "../../app/lib/upload-file-fingerprint";
+import { newQueueIdempotencyKey } from "../../app/lib/upload-queue-keys";
 import { isTransientUploadError, retryDelayMs } from "../../app/lib/upload-queue-client";
 import { UPLOAD_QUEUE_CONFIG } from "../../app/lib/upload-queue-config";
 
@@ -17,12 +17,13 @@ describe("upload queue helpers", () => {
     expect(retryDelayMs(3)).toBe(UPLOAD_QUEUE_CONFIG.retryBaseDelayMs * 4);
   });
 
-  it("builds stable idempotency keys", () => {
-    const a = idempotencyKeyFromFingerprint("event-1", "fp-abc");
-    const b = idempotencyKeyFromFingerprint("event-1", "fp-abc");
-    const c = idempotencyKeyFromFingerprint("event-1", "fp-xyz");
-    expect(a).toBe(b);
-    expect(a).not.toBe(c);
-    expect(a.length).toBeLessThanOrEqual(128);
+  it("assigns a fresh idempotency key per queue item (no content-based dedupe)", () => {
+    const eventId = "event-1";
+    const keys = new Set(Array.from({ length: 50 }, () => newQueueIdempotencyKey(eventId)));
+    expect(keys.size).toBe(50);
+    for (const key of keys) {
+      expect(key.length).toBeLessThanOrEqual(128);
+      expect(/^[A-Za-z0-9_-]+$/.test(key)).toBe(true);
+    }
   });
 });

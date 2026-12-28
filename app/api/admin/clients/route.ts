@@ -4,7 +4,7 @@ import { getClientDirectory, type DirectoryFilter, type DirectorySort } from "..
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   if (params.get("directory") === "1") {
-    return handlePlatform(() =>
+    return handlePlatform(request, () =>
       getClientDirectory(request, {
         search: params.get("q") ?? "",
         filter: (params.get("filter") as DirectoryFilter) || "all",
@@ -13,9 +13,9 @@ export async function GET(request: Request) {
     );
   }
   const search = params.get("q") ?? "";
-  return handlePlatform(() => getClients(request, search));
+  return handlePlatform(request, () => getClients(request, search));
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => createClient(request, await readJson(request)));
+  return handlePlatform(request, async () => createClient(request, await readJson(request)));
 }

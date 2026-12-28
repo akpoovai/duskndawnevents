@@ -3,5 +3,5 @@ import { updateManageClientStatus } from "../../../../../lib/studio/manage-clien
 
 export async function PATCH(request: Request, context: { params: Promise<{ clientId: string }> }) {
   const { clientId } = await context.params;
-  return handlePlatform(async () => updateManageClientStatus(request, clientId, await readJson(request)));
+  return handlePlatform(request, async () => updateManageClientStatus(request, clientId, await readJson(request)));
 }

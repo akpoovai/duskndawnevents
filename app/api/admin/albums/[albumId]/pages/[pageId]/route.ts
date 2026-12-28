@@ -4,7 +4,7 @@ import { requireStaffSession } from "../../../../../../lib/studio/session";
 
 export async function DELETE(request: Request, context: { params: Promise<{ albumId: string; pageId: string }> }) {
   const { albumId, pageId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     return deleteAlbumPage(albumId, pageId);
   });

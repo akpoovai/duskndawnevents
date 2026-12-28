@@ -180,7 +180,7 @@ describe("database and mocked R2 verification", () => {
     expect((await startUpload(clientToken, "client.jpg", 1200, `client-${stamp}`)).status).toBe(403);
     expect((await api(`/api/media/${existingAssetId}`, otherClientToken)).status).toBe(404);
     expect((await api(`/api/media/${existingAssetId}?preview=1&w=240`, otherClientToken)).status).toBe(404);
-    expect((await api(`/api/admin/events/${eventId}/media/${existingAssetId}`, staffToken, { method: "DELETE" })).status).toBe(403);
+    expect((await api(`/api/admin/events/${eventId}/media/${existingAssetId}`, staffToken, { method: "DELETE" })).status).toBe(200);
   });
 
   it("uploads multiple photographs into the existing gallery without duplicates", async () => {

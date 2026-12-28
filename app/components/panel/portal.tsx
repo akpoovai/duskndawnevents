@@ -1,8 +1,8 @@
 "use client";
 
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { getClientAuth } from "../../lib/firebase";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { getPortalAuth } from "../../lib/firebase";
 import { SESSION_REVOCATION_FAILED } from "../../lib/session-revocation";
 
 export type PortalSession = {
@@ -45,8 +45,8 @@ export function usePortal(role: "staff" | "client"): PortalValue {
   const [session, setSession] = useState<PortalSession | null | undefined>(undefined);
 
   useEffect(() => {
-    const clientAuth = getClientAuth();
-    return onAuthStateChanged(clientAuth, async (next) => {
+    const portalAuth = getPortalAuth(role);
+    return onAuthStateChanged(portalAuth, async (next) => {
       setUser(next);
       if (!next) {
         setSession(null);
@@ -57,7 +57,7 @@ export function usePortal(role: "staff" | "client"): PortalValue {
         const response = await fetch("/api/session", { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
         const data = await response.json();
         if (!response.ok || !sessionMatches(role, data.role)) {
-          if (data.role && !sessionMatches(role, data.role)) await signOut(clientAuth);
+          if (data.role && !sessionMatches(role, data.role)) await signOut(portalAuth);
           setSession(null);
         } else setSession(data);
       } catch {
@@ -66,42 +66,42 @@ export function usePortal(role: "staff" | "client"): PortalValue {
     });
   }, [role]);
 
-  return useMemo(
-    () => ({
-      ready: session !== undefined,
-      session: session ?? null,
-      user,
-      async call(path: string, init?: RequestInit) {
-        if (!user) throw new Error("Sign in required.");
-        const token = await user.getIdToken();
-        const response = await fetch(path, {
-          ...init,
-          cache: "no-store",
-          headers: {
-            ...(init?.body ? { "content-type": "application/json" } : {}),
-            authorization: `Bearer ${token}`,
-            ...init?.headers,
-          },
-        });
-        const text = await response.text();
-        let data: unknown = null;
-        if (text) {
-          try {
-            data = JSON.parse(text);
-          } catch {
-            throw new Error("Request failed.");
-          }
-        } else if (response.ok) {
-          data = [];
+  const call = useCallback(
+    async (path: string, init?: RequestInit) => {
+      if (!user) throw new Error("Sign in required.");
+      const token = await user.getIdToken();
+      const response = await fetch(path, {
+        ...init,
+        cache: "no-store",
+        headers: {
+          ...(init?.body ? { "content-type": "application/json" } : {}),
+          authorization: `Bearer ${token}`,
+          ...init?.headers,
+        },
+      });
+      const text = await response.text();
+      let data: unknown = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          throw new Error("Request failed.");
         }
-        if (!response.ok) {
-          const message =
-            data && typeof data === "object" && "error" in data ? String((data as { error?: unknown }).error ?? "") : "";
-          throw new Error(message || "Request failed.");
-        }
-        return (Array.isArray(data) ? data : data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-      },
-      async logout() {
+      } else if (response.ok) {
+        data = [];
+      }
+      if (!response.ok) {
+        const message =
+          data && typeof data === "object" && "error" in data ? String((data as { error?: unknown }).error ?? "") : "";
+        throw new Error(message || "Request failed.");
+      }
+      return (Array.isArray(data) ? data : data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+    },
+    [user],
+  );
+
+  const logout = useCallback(
+    async () => {
         if (!user) throw new Error(SESSION_REVOCATION_FAILED);
         let token = "";
         try {
@@ -120,22 +120,32 @@ export function usePortal(role: "staff" | "client"): PortalValue {
           throw new Error(SESSION_REVOCATION_FAILED);
         }
         if (response.status === 401) {
-          await signOut(getClientAuth());
+          await signOut(getPortalAuth(role));
           return;
         }
         const data = (await response.json().catch(() => null)) as { revoked?: unknown } | null;
         if (!response.ok || data?.revoked !== true) throw new Error(SESSION_REVOCATION_FAILED);
-        await signOut(getClientAuth());
+        await signOut(getPortalAuth(role));
       },
+    [user, role],
+  );
+
+  return useMemo(
+    () => ({
+      ready: session !== undefined,
+      session: session ?? null,
+      user,
+      call,
+      logout,
     }),
-    [session, user],
+    [session, user, call, logout],
   );
 }
 
 export async function signInPortal(email: string, password: string, role: "staff" | "client") {
   let credential;
   try {
-    credential = await signInWithEmailAndPassword(getClientAuth(), email, password);
+    credential = await signInWithEmailAndPassword(getPortalAuth(role), email, password);
   } catch {
     throw new Error("The email or password is incorrect.");
   }
@@ -143,7 +153,7 @@ export async function signInPortal(email: string, password: string, role: "staff
   const response = await fetch("/api/session", { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
   const data = await response.json();
   if (!response.ok || !sessionMatches(role, data.role)) {
-    await signOut(getClientAuth());
+    await signOut(getPortalAuth(role));
     throw new Error(data.role && !sessionMatches(role, data.role) ? "This account does not have access here." : data.error || "Sign in failed.");
   }
   return data as PortalSession;

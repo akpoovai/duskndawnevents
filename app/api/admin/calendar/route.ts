@@ -3,7 +3,7 @@ import { getCalendarData, getCalendarSummary } from "../../../lib/studio/calenda
 import { requireStaffSession } from "../../../lib/studio/session";
 
 export async function GET(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     const url = new URL(request.url);
     if (url.searchParams.get("summary") === "1") {

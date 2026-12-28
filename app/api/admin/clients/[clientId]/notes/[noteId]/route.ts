@@ -3,10 +3,10 @@ import { deleteStaffNote, updateStaffNote } from "../../../../../../lib/studio/c
 
 export async function PATCH(request: Request, context: { params: Promise<{ clientId: string; noteId: string }> }) {
   const { clientId, noteId } = await context.params;
-  return handlePlatform(async () => updateStaffNote(request, clientId, noteId, await readJson(request)));
+  return handlePlatform(request, async () => updateStaffNote(request, clientId, noteId, await readJson(request)));
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ clientId: string; noteId: string }> }) {
   const { clientId, noteId } = await context.params;
-  return handlePlatform(() => deleteStaffNote(request, clientId, noteId));
+  return handlePlatform(request, () => deleteStaffNote(request, clientId, noteId));
 }

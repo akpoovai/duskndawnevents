@@ -3,14 +3,14 @@ import { completeCoverUpload, listCoverSectionsForStaff, presignCoverUpload } fr
 import { requireStaffSession } from "../../../lib/studio/session";
 
 export async function GET(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     return listCoverSectionsForStaff();
   });
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     const body = (await readJson(request)) as Record<string, unknown>;
     const action = String(body.action ?? "presign");

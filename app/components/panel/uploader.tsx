@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  fingerprintFile,
-  formatBytes,
-  idempotencyKeyFromFingerprint,
-} from "../../lib/upload-file-fingerprint";
+import { formatBytes, newQueueIdempotencyKey } from "../../lib/upload-queue-keys";
 import { UPLOAD_QUEUE_CONFIG } from "../../lib/upload-queue-config";
 import {
   discardUpload,
@@ -20,7 +16,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 type QueueItem = {
   id: string;
   file: File;
-  fingerprint: string;
   idempotencyKey: string;
   progress: number;
   bytesUploaded: number;
@@ -45,8 +40,6 @@ function statusLabel(status: UploadQueueStatus) {
       return "Failed";
     case "paused":
       return "Paused";
-    case "skipped":
-      return "Skipped duplicate";
     case "uncertain":
       return "Uncertain (refresh)";
     default:
@@ -58,9 +51,9 @@ function sessionKey(eventId: string) {
   return `${UPLOAD_QUEUE_CONFIG.sessionStorageKeyPrefix}${eventId}`;
 }
 
-function idempotencyForItem(eventId: string, item: Pick<QueueItem, "fingerprint" | "attempts">) {
-  const suffix = item.attempts > 0 ? `:r${item.attempts}` : "";
-  return idempotencyKeyFromFingerprint(eventId, `${item.fingerprint}${suffix}`);
+function idempotencyForItem(eventId: string, item: Pick<QueueItem, "idempotencyKey" | "attempts">) {
+  if (item.attempts > 0) return newQueueIdempotencyKey(eventId);
+  return item.idempotencyKey;
 }
 
 export function Uploader({
@@ -88,7 +81,6 @@ export function Uploader({
 
   const itemsRef = useRef<QueueItem[]>([]);
   const controlsRef = useRef(new Map<string, UploadControl>());
-  const fingerprintIndexRef = useRef(new Set<string>());
   const pausedRef = useRef(false);
   const pumpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeUploadsRef = useRef(0);
@@ -102,7 +94,7 @@ export function Uploader({
     (snapshot: QueueItem[]) => {
       try {
         const record = snapshot.map((item) => ({
-          fingerprint: item.fingerprint,
+          id: item.id,
           status: item.status,
           assetId: item.assetId,
           name: item.file.name,
@@ -120,7 +112,7 @@ export function Uploader({
     try {
       const raw = sessionStorage.getItem(sessionKey(eventId));
       if (!raw) return;
-      const parsed = JSON.parse(raw) as { fingerprint: string; status: string; name: string }[];
+      const parsed = JSON.parse(raw) as { status: string; name: string }[];
       const uncertain = parsed.filter((entry) =>
         ["uploading", "processing", "waiting", "paused", "uncertain"].includes(entry.status),
       );
@@ -142,20 +134,18 @@ export function Uploader({
   }, [items, persistSession]);
 
   const stats = useMemo(() => {
-    const actionable = items.filter((item) => item.status !== "skipped");
-    const total = actionable.length;
-    const completed = actionable.filter((item) => item.status === "completed").length;
-    const uploading = actionable.filter((item) => item.status === "uploading" || item.status === "processing").length;
-    const waiting = actionable.filter((item) => item.status === "waiting" || item.status === "paused").length;
-    const failed = actionable.filter((item) => item.status === "failed").length;
-    const skipped = items.filter((item) => item.status === "skipped").length;
-    const totalBytes = actionable.reduce((sum, item) => sum + item.file.size, 0);
-    const uploadedBytes = actionable.reduce(
+    const total = items.length;
+    const completed = items.filter((item) => item.status === "completed").length;
+    const uploading = items.filter((item) => item.status === "uploading" || item.status === "processing").length;
+    const waiting = items.filter((item) => item.status === "waiting" || item.status === "paused").length;
+    const failed = items.filter((item) => item.status === "failed").length;
+    const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0);
+    const uploadedBytes = items.reduce(
       (sum, item) => sum + (item.status === "completed" ? item.file.size : item.bytesUploaded),
       0,
     );
     const overallPct = totalBytes > 0 ? Math.round((uploadedBytes / totalBytes) * 100) : 0;
-    const completedStorage = actionable
+    const completedStorage = items
       .filter((item) => item.status === "completed")
       .reduce((sum, item) => sum + item.file.size, 0);
     return {
@@ -164,7 +154,6 @@ export function Uploader({
       uploading,
       waiting,
       failed,
-      skipped,
       totalBytes,
       uploadedBytes,
       overallPct,
@@ -261,7 +250,6 @@ export function Uploader({
       patchItem(id, { status: "completed", progress: 1, bytesUploaded: item.file.size, assetId: result.assetId });
       if (replaceMode) {
         setItems([]);
-        fingerprintIndexRef.current.clear();
       }
       onUploaded();
     } catch (error) {
@@ -279,7 +267,7 @@ export function Uploader({
       const transient = isTransientUploadError(message);
       if (transient && attempts < UPLOAD_QUEUE_CONFIG.maxAutoRetries) {
         const delay = retryDelayMs(attempts);
-        const nextKey = idempotencyForItem(eventId, { fingerprint: item.fingerprint, attempts });
+        const nextKey = idempotencyForItem(eventId, { idempotencyKey: item.idempotencyKey, attempts });
         const needsNewSession =
           message.includes("This upload could not be started.") ||
           message.includes("can no longer continue") ||
@@ -335,36 +323,16 @@ export function Uploader({
     const created: QueueItem[] = [];
     for (let offset = 0; offset < list.length; offset += chunkSize) {
       const chunk = list.slice(offset, offset + chunkSize);
-      const fingerprints = await Promise.all(chunk.map((file) => fingerprintFile(file)));
-      for (let index = 0; index < chunk.length; index += 1) {
-        const file = chunk[index];
-        const fingerprint = fingerprints[index];
-        if (fingerprintIndexRef.current.has(fingerprint)) {
-          created.push({
-            id: crypto.randomUUID(),
-            file,
-            fingerprint,
-            idempotencyKey: idempotencyKeyFromFingerprint(eventId, fingerprint),
-            progress: 0,
-            bytesUploaded: 0,
-            status: "skipped",
-            attempts: 0,
-          });
-          continue;
-        }
-        fingerprintIndexRef.current.add(fingerprint);
-        const queueItem: QueueItem = {
+      for (const file of chunk) {
+        created.push({
           id: crypto.randomUUID(),
           file,
-          fingerprint,
-          idempotencyKey: idempotencyKeyFromFingerprint(eventId, fingerprint),
+          idempotencyKey: newQueueIdempotencyKey(eventId),
           progress: 0,
           bytesUploaded: 0,
           status: "waiting",
           attempts: 0,
-        };
-        queueItem.idempotencyKey = idempotencyForItem(eventId, queueItem);
-        created.push(queueItem);
+        });
       }
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -412,13 +380,12 @@ export function Uploader({
 
   async function retryItem(item: QueueItem) {
     if (item.status !== "failed" && item.status !== "uncertain") return;
-    fingerprintIndexRef.current.add(item.fingerprint);
     const attempts = item.attempts + 1;
     patchItem(item.id, {
       status: "waiting",
       error: undefined,
       attempts,
-      idempotencyKey: idempotencyForItem(eventId, { fingerprint: item.fingerprint, attempts }),
+      idempotencyKey: idempotencyForItem(eventId, { idempotencyKey: item.idempotencyKey, attempts }),
       progress: 0,
       bytesUploaded: 0,
       assetId: undefined,
@@ -437,7 +404,7 @@ export function Uploader({
           status: "waiting" as const,
           error: undefined,
           attempts,
-          idempotencyKey: idempotencyForItem(eventId, { fingerprint: item.fingerprint, attempts }),
+          idempotencyKey: idempotencyForItem(eventId, { idempotencyKey: item.idempotencyKey, attempts }),
           progress: 0,
           bytesUploaded: 0,
           assetId: undefined,
@@ -522,7 +489,6 @@ export function Uploader({
               {stats.completed} / {stats.total}
             </strong>{" "}
             completed · {stats.uploading} uploading · {stats.waiting} waiting · {stats.failed} failed
-            {stats.skipped > 0 ? ` · ${stats.skipped} skipped duplicates` : ""}
           </p>
           <p className="upload-queue-summary-line">
             {formatBytes(stats.uploadedBytes)} / {formatBytes(stats.totalBytes)} ({stats.overallPct}%)
@@ -537,10 +503,9 @@ export function Uploader({
         <div className="upload-queue-final panel-card">
           <p className="panel-kicker">Upload summary</p>
           <ul className="upload-queue-final-list">
-            <li>Total selected: {stats.total + stats.skipped}</li>
+            <li>Total selected: {stats.total}</li>
             <li>Successfully uploaded: {stats.completed}</li>
             <li>Failed: {stats.failed}</li>
-            <li>Skipped duplicates: {stats.skipped}</li>
             <li>Total uploaded storage: {formatBytes(stats.completedStorage)}</li>
           </ul>
           {stats.failed > 0 && (

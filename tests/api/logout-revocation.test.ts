@@ -120,7 +120,7 @@ describe("logout token revocation", () => {
 
   it("does not report success when revocation fails", async () => {
     let revokedUid = "";
-    const response = await handlePlatform(() =>
+    const response = await handlePlatform(new Request("http://127.0.0.1/api/session/logout"), () =>
       revokeAuthenticatedSession(
         new Request(`http://127.0.0.1:3100/api/session/logout?uid=${bystanderId}`, {
           method: "POST",

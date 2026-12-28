@@ -3,10 +3,10 @@ import { assignEventMember, removeEventMember } from "../../../../../../lib/stud
 
 export async function PUT(request: Request, context: { params: Promise<{ eventId: string; uid: string }> }) {
   const { eventId, uid } = await context.params;
-  return handlePlatform(async () => assignEventMember(request, eventId, uid, await readJson(request)));
+  return handlePlatform(request, async () => assignEventMember(request, eventId, uid, await readJson(request)));
 }
 
 export async function DELETE(request: Request, context: { params: Promise<{ eventId: string; uid: string }> }) {
   const { eventId, uid } = await context.params;
-  return handlePlatform(() => removeEventMember(request, eventId, uid));
+  return handlePlatform(request, () => removeEventMember(request, eventId, uid));
 }

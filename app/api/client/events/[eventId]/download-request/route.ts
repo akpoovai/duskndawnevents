@@ -3,7 +3,7 @@ import { clientRequestDownload } from "../../../../../lib/studio/gallery-managem
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const { session } = await clientEvent(request, eventId);
     return clientRequestDownload(request, eventId, session.uid);
   });

@@ -1,17 +1,22 @@
-import { getApp, getApps, initializeApp, type FirebaseApp, type FirebaseOptions } from "firebase/app";
+import { getApps, initializeApp, type FirebaseApp, type FirebaseOptions } from "firebase/app";
 import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth";
 import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore";
 import { AUTH_EMULATOR_HOST, clientFirebaseMode, FAKE_API_KEY, FAKE_APP_ID, FAKE_AUTH_DOMAIN, FAKE_MEASUREMENT_ID, FAKE_SENDER_ID, FAKE_STORAGE_BUCKET, FIRESTORE_EMULATOR_HOST, TEST_PROJECT_ID } from "./firebase-safety";
 
 // Client SDK only. Do not import firebase-admin or service-account credentials here.
 
-type ClientServices = {
-  app: FirebaseApp;
-  auth: Auth;
-  db: Firestore;
-};
+const STAFF_APP_NAME = "dusk-staff-portal";
+const CLIENT_APP_NAME = "dusk-client-portal";
 
-let services: ClientServices | undefined;
+export type PortalAuthRole = "staff" | "client";
+
+const authByRole = new Map<PortalAuthRole, Auth>();
+let firestoreDb: Firestore | undefined;
+let firestoreEmulatorConnected = false;
+
+function portalAppName(role: PortalAuthRole) {
+  return role === "staff" ? STAFF_APP_NAME : CLIENT_APP_NAME;
+}
 
 function readFirebaseConfig(): FirebaseOptions {
   const firebaseConfig = {
@@ -80,10 +85,7 @@ function assertClientEmulator(config: FirebaseOptions) {
   }
 }
 
-function loadClient(): ClientServices {
-  if (services) return services;
-  const mode = clientFirebaseMode();
-  const config = readFirebaseConfig();
+function assertClientMode(mode: ReturnType<typeof clientFirebaseMode>, config: FirebaseOptions) {
   if (mode === "emulator") {
     assertClientEmulator(config);
   } else if (
@@ -92,27 +94,67 @@ function loadClient(): ClientServices {
   ) {
     throw new Error("Refusing to start: client emulator hosts are set without the isolated test mode.");
   }
-
-  const existing = getApps()[0];
-  if (mode === "emulator" && existing && existing.options.projectId !== TEST_PROJECT_ID) {
-    throw new Error("Refusing to reuse a client Firebase app that is not dusk-dawn-test.");
-  }
-  const app = existing ?? initializeApp(config);
-  const auth = getAuth(app);
-  const db = getFirestore(app);
-  if (mode === "emulator") {
-    const [firestoreHost, firestorePort] = FIRESTORE_EMULATOR_HOST.split(":");
-    connectAuthEmulator(auth, `http://${AUTH_EMULATOR_HOST}`, { disableWarnings: true });
-    connectFirestoreEmulator(db, firestoreHost, Number(firestorePort));
-  }
-  services = { app, auth, db };
-  return services;
 }
 
+function getOrInitPortalApp(role: PortalAuthRole): FirebaseApp {
+  const mode = clientFirebaseMode();
+  const config = readFirebaseConfig();
+  assertClientMode(mode, config);
+
+  const name = portalAppName(role);
+  const existing = getApps().find((app) => app.name === name);
+  if (existing) {
+    if (mode === "emulator" && existing.options.projectId !== TEST_PROJECT_ID) {
+      throw new Error("Refusing to reuse a client Firebase app that is not dusk-dawn-test.");
+    }
+    return existing;
+  }
+
+  if (mode === "emulator") {
+    const foreign = getApps().find((app) => app.options.projectId && app.options.projectId !== TEST_PROJECT_ID);
+    if (foreign) {
+      throw new Error("Refusing to reuse a client Firebase app that is not dusk-dawn-test.");
+    }
+  }
+
+  return initializeApp(config, name);
+}
+
+function connectPortalAuthEmulator(auth: Auth) {
+  const tagged = auth as Auth & { duskAuthEmulatorConnected?: boolean };
+  if (tagged.duskAuthEmulatorConnected) return;
+  connectAuthEmulator(auth, `http://${AUTH_EMULATOR_HOST}`, { disableWarnings: true });
+  tagged.duskAuthEmulatorConnected = true;
+}
+
+/** Staff and client portals each get their own Firebase Auth persistence so tabs do not replace one another. */
+export function getPortalAuth(role: PortalAuthRole): Auth {
+  const cached = authByRole.get(role);
+  if (cached) return cached;
+
+  const app = getOrInitPortalApp(role);
+  const auth = getAuth(app);
+  if (clientFirebaseMode() === "emulator") {
+    connectPortalAuthEmulator(auth);
+  }
+  authByRole.set(role, auth);
+  return auth;
+}
+
+/** Client portal auth (alias for backward compatibility). */
 export function getClientAuth(): Auth {
-  return loadClient().auth;
+  return getPortalAuth("client");
 }
 
 export function getClientFirestore(): Firestore {
-  return loadClient().db;
+  if (firestoreDb) return firestoreDb;
+  const app = getOrInitPortalApp("client");
+  const db = getFirestore(app);
+  if (clientFirebaseMode() === "emulator" && !firestoreEmulatorConnected) {
+    const [firestoreHost, firestorePort] = FIRESTORE_EMULATOR_HOST.split(":");
+    connectFirestoreEmulator(db, firestoreHost, Number(firestorePort));
+    firestoreEmulatorConnected = true;
+  }
+  firestoreDb = db;
+  return db;
 }

@@ -292,7 +292,6 @@ export default function CreateClientGalleryPage() {
           items={folderMedia}
           call={call}
           compactIcons
-          downloads
           subGalleries={subGalleries}
           onMove={async (assetId, subGalleryId) => {
             await call(`/api/admin/events/${eventId}/media/${assetId}`, { method: "PATCH", body: JSON.stringify({ subGalleryId }) });

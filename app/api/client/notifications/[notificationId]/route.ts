@@ -4,7 +4,7 @@ import { requireClientSession } from "../../../../lib/studio/session";
 
 export async function PATCH(request: Request, context: { params: Promise<{ notificationId: string }> }) {
   const { notificationId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const session = await requireClientSession(request);
     return markClientNotificationRead(session.uid, notificationId);
   });

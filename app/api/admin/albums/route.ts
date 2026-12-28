@@ -4,7 +4,7 @@ import type { AlbumProductionStatus, AlbumReviewStatus } from "../../../lib/stud
 import { requireStaffSession } from "../../../lib/studio/session";
 
 export async function GET(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     const params = new URL(request.url).searchParams;
     if (params.get("summary") === "1") return albumDashboardSummary();
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     return createAlbumProject((await readJson(request)) as Record<string, unknown>);
   });

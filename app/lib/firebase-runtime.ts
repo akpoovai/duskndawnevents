@@ -30,10 +30,18 @@ type AdminCredentials = {
   privateKey: string;
 };
 
+function normalizePrivateKey(raw: string) {
+  let privateKey = raw.trim();
+  if ((privateKey.startsWith('"') && privateKey.endsWith('"')) || (privateKey.startsWith("'") && privateKey.endsWith("'"))) {
+    privateKey = privateKey.slice(1, -1);
+  }
+  return privateKey.replace(/\\n/g, "\n").trim();
+}
+
 function readAdminCredentials(): AdminCredentials {
   const projectId = process.env.FIREBASE_PROJECT_ID?.trim() ?? "";
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim() ?? "";
-  const privateKey = (process.env.FIREBASE_PRIVATE_KEY ?? "").replace(/\\n/g, "\n").trim();
+  const privateKey = normalizePrivateKey(process.env.FIREBASE_PRIVATE_KEY ?? "");
 
   const missing = [
     ["FIREBASE_PROJECT_ID", projectId],

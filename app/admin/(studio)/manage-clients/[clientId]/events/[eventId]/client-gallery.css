@@ -518,7 +518,16 @@
   overflow-wrap: anywhere;
 }
 
-.client-gallery .photo-card > div {
+.client-gallery .photo-card-media {
+  position: relative;
+  display: block;
+}
+
+.client-gallery .photo-card-media .photo-icon-bar--overlay {
+  z-index: 3;
+}
+
+.client-gallery .photo-card > div:not(.photo-card-media) {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 14px;

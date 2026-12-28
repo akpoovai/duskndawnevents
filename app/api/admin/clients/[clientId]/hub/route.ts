@@ -3,5 +3,5 @@ import { getClientHub } from "../../../../../lib/studio/client-hub";
 
 export async function GET(request: Request, context: { params: Promise<{ clientId: string }> }) {
   const { clientId } = await context.params;
-  return handlePlatform(() => getClientHub(request, clientId));
+  return handlePlatform(request, () => getClientHub(request, clientId));
 }

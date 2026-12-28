@@ -11,6 +11,7 @@ import { SESSION_REVOCATION_FAILED } from "../../lib/session-revocation";
 const links = [
   ["Create Client Gallery", "/admin/create-gallery", "gallery"],
   ["Manage Clients", "/admin/manage-clients", "manage"],
+  ["Download Requests", "/admin/download-requests", "records"],
   ["Clients", "/admin/clients", "clients"],
   ["Client Records", "/admin/client-records", "records"],
   ["Enquiries", "/admin/enquiries", "enquiries"],
@@ -118,17 +119,15 @@ function Frame({ children }: { children: React.ReactNode }) {
       loadedSessionRef.current = "";
       return;
     }
-    const onManageClients = pathname === "/admin/manage-clients" || pathname.startsWith("/admin/manage-clients/");
-    if (loadedSessionRef.current === portal.session.uid && !onManageClients) return;
+    if (loadedSessionRef.current === portal.session.uid) return;
     loadedSessionRef.current = portal.session.uid;
     portal
-      .call("/api/admin/manage-clients")
+      .call("/api/admin/studio-alerts")
       .then((data) => {
-        const payload = data as { unseenCompletions?: number };
-        if (!Array.isArray(data)) setGalleryAlerts(Number(payload.unseenCompletions ?? 0));
+        setGalleryAlerts(Number((data as { unseenCompletions?: number }).unseenCompletions ?? 0));
       })
       .catch(() => undefined);
-  }, [portal.session, portal.call, pathname]);
+  }, [portal.session, portal.call]);
 
   useEffect(() => {
     if (staffSignedOut() || (portal.ready && !portal.session)) leaveProtectedAdminPage();
@@ -259,10 +258,12 @@ function Frame({ children }: { children: React.ReactNode }) {
             ×
           </button>
         </div>
-        {nav}
-        <button type="button" onClick={logOut} disabled={leaving}>
-          Log out
-        </button>
+        <div className="panel-side-nav-scroll">{nav}</div>
+        <div className="panel-side-footer">
+          <button type="button" onClick={logOut} disabled={leaving}>
+            Log out
+          </button>
+        </div>
       </aside>
       <div className="panel-main">
         <div className="panel-topbar panel-topbar--desktop">

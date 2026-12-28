@@ -3,7 +3,7 @@ import { assertClientGalleryUnlocked, clientEvent, handlePlatform, readJson } fr
 
 export async function GET(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const { event } = await clientEvent(request, eventId);
     assertClientGalleryUnlocked(event);
     const album = await getOrCreateAlbum(eventId);
@@ -14,7 +14,7 @@ export async function GET(request: Request, context: { params: Promise<{ eventId
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const { session, event } = await clientEvent(request, eventId);
     assertClientGalleryUnlocked(event);
     const body = await readJson(request);

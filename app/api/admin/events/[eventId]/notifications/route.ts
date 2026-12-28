@@ -4,7 +4,7 @@ import { markGalleryReadyAndNotify, notifyPhotosUploaded } from "../../../../../
 type Body = { action?: string; clientId?: string };
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     const { eventId } = await context.params;
     const body = (await readJson(request)) as Body;
     const action = String(body.action ?? "");

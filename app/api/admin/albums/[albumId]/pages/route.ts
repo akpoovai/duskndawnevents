@@ -9,7 +9,7 @@ import { requireStaffSession } from "../../../../../lib/studio/session";
 
 export async function GET(request: Request, context: { params: Promise<{ albumId: string }> }) {
   const { albumId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     return (await getAlbumWithPages(albumId, { viewer: true })).pages;
   });
@@ -17,7 +17,7 @@ export async function GET(request: Request, context: { params: Promise<{ albumId
 
 export async function POST(request: Request, context: { params: Promise<{ albumId: string }> }) {
   const { albumId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     const body = (await readJson(request)) as Record<string, unknown>;
     const action = String(body.action ?? "presign");

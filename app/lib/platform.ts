@@ -4,8 +4,26 @@ import { randomBytes } from "node:crypto";
 import { GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { FieldValue } from "firebase-admin/firestore";
-import { ForbiddenError, InvalidEventIdError, requireAuthenticatedUser, UnauthorizedError } from "./auth-server";
+import {
+  ForbiddenError,
+  InvalidEventIdError,
+  requireAuthenticatedUser,
+  ServiceUnavailableError,
+  UnauthorizedError,
+} from "./auth-server";
+import { publishRequestFirestoreReads } from "./firestore-read-diagnostics";
+import { mapInfrastructureError } from "./infrastructure-errors";
 import { adminAuth, adminDb } from "./firebase-admin";
+import {
+  cachedEvent,
+  cachedListEvents,
+  cachedSession,
+  recordFirestoreRead,
+  runWithFirestoreRequestScope,
+  setCachedEvent,
+  setCachedListEvents,
+  setCachedSession,
+} from "./request-firestore-scope";
 import { getR2BucketName, r2Client, r2IsDisabled } from "./r2";
 import { deleteStoredObject, isMissingStorageObject } from "./r2-delete";
 import { EventCleanupError } from "./studio/event-deletion";
@@ -149,6 +167,7 @@ export function platformErrorResponse(error: unknown) {
     error instanceof UnauthorizedError ||
     error instanceof ForbiddenError ||
     error instanceof InvalidEventIdError ||
+    error instanceof ServiceUnavailableError ||
     error instanceof PlatformError
   ) {
     return json({ error: error.message }, error.status);
@@ -156,12 +175,24 @@ export function platformErrorResponse(error: unknown) {
   return json({ error: "Request failed." }, 500);
 }
 
-export async function handlePlatform(work: () => Promise<unknown>) {
-  try {
-    return json(await work());
-  } catch (error) {
-    return platformErrorResponse(error);
-  }
+export async function handlePlatform(request: Request, work: () => Promise<unknown>) {
+  return runWithFirestoreRequestScope(request, async () => {
+    try {
+      const payload = await work();
+      publishRequestFirestoreReads();
+      return json(payload);
+    } catch (error) {
+      publishRequestFirestoreReads();
+      if (process.env.NODE_ENV === "development") {
+        const code = typeof error === "object" && error && "code" in error ? (error as { code: unknown }).code : undefined;
+        const headline = error instanceof Error ? error.message.split("\n")[0] : String(error);
+        console.error("[platform]", error instanceof Error ? error.name : typeof error, code ?? "", headline);
+      }
+      const mapped = mapInfrastructureError(error);
+      if (mapped) return platformErrorResponse(mapped);
+      return platformErrorResponse(error);
+    }
+  });
 }
 
 export async function readJson(request: Request) {
@@ -173,14 +204,22 @@ export async function readJson(request: Request) {
 }
 
 export async function currentSession(request: Request) {
+  const existing = cachedSession();
+  if (existing) return existing;
   const user = await requireAuthenticatedUser(request);
-  const snapshot = await adminDb.collection("users").doc(user.uid).get();
+  let snapshot;
+  try {
+    snapshot = await adminDb.collection("users").doc(user.uid).get();
+  } catch (error) {
+    throw mapInfrastructureError(error) ?? error;
+  }
+  recordFirestoreRead("users.session", snapshot.exists ? 1 : 0);
   const data = snapshot.data();
   if (!snapshot.exists || (data?.role !== "owner" && data?.role !== "staff" && data?.role !== "client")) {
     throw new ForbiddenError("This account does not have portal access.");
   }
   if (data.status !== "active") throw new ForbiddenError("This account is inactive.");
-  return {
+  const session = {
     uid: user.uid,
     email: user.email ?? String(data.email ?? ""),
     role: data.role as "owner" | "staff" | "client",
@@ -188,6 +227,8 @@ export async function currentSession(request: Request) {
     status: "active" as const,
     passwordChangeRequired: data.role === "client" && data.passwordChangeRequired === true,
   };
+  setCachedSession(session);
+  return session;
 }
 
 export async function requireStaff(request: Request) {
@@ -371,12 +412,18 @@ export function clientFrom(id: string, data: FirebaseFirestore.DocumentData): Cl
 }
 
 export async function listEvents() {
+  const cached = cachedListEvents<StudioEvent>();
+  if (cached) return cached;
   const snapshot = await adminDb.collection("events").get();
-  return snapshot.docs.map((doc) => eventFrom(doc.id, doc.data())).sort((a, b) => a.date.localeCompare(b.date) || b.createdAt - a.createdAt);
+  recordFirestoreRead("events.list", snapshot.size);
+  const events = snapshot.docs.map((doc) => eventFrom(doc.id, doc.data())).sort((a, b) => a.date.localeCompare(b.date) || b.createdAt - a.createdAt);
+  setCachedListEvents(events);
+  return events;
 }
 
 export async function listClientProfiles() {
   const snapshot = await adminDb.collection("clients").get();
+  recordFirestoreRead("clients.list", snapshot.size);
   return snapshot.docs.map((doc) => clientFrom(doc.id, doc.data())).sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -390,13 +437,16 @@ function todayKey() {
 
 export async function dashboard(request: Request) {
   const staff = await requireStaff(request);
-  const [clients, events, enquiriesSnap, enquiriesFollowUpSnap, allEnquiriesSnap] = await Promise.all([
+  const [clients, events, enquiriesSnap, enquiriesFollowUpSnap, enquiryTotal] = await Promise.all([
     listClients(),
     listEvents(),
     adminDb.collection("enquiries").where("status", "==", "new").get(),
     adminDb.collection("enquiries").where("status", "==", "follow_up").get(),
-    adminDb.collection("enquiries").get(),
+    adminDb.collection("enquiries").count().get(),
   ]);
+  recordFirestoreRead("enquiries.status.new", enquiriesSnap.size);
+  recordFirestoreRead("enquiries.status.follow_up", enquiriesFollowUpSnap.size);
+  recordFirestoreRead("enquiries.count", 1);
   const today = todayKey();
   const active = events.filter((event) => event.status !== "cancelled" && !event.archived);
   const revenue = events.reduce((sum, event) => sum + event.totalAmount, 0);
@@ -405,7 +455,7 @@ export async function dashboard(request: Request) {
   return {
     totalClients: clients.length,
     totalEvents: events.length,
-    totalEnquiries: allEnquiriesSnap.size,
+    totalEnquiries: enquiryTotal.data().count,
     newEnquiries: enquiriesSnap.size,
     followUpEnquiries: enquiriesFollowUpSnap.size,
     quotationSent: events.filter((event) => event.status === "quotation_sent").length,
@@ -427,7 +477,10 @@ export async function dashboard(request: Request) {
     recentClients: clients.slice(0, 6),
     upcomingEvents: active.filter((event) => event.date >= today && !["event_completed", "completed", "closed"].includes(event.status)).slice(0, 6),
     recentActivity: (
-      await adminDb.collection("activityLogs").orderBy("createdAt", "desc").limit(8).get()
+      await adminDb.collection("activityLogs").orderBy("createdAt", "desc").limit(8).get().then((snap) => {
+        recordFirestoreRead("activityLogs.recent", snap.size);
+        return snap;
+      })
     ).docs.map((doc) => ({ id: doc.id, ...doc.data() })),
     staffName: staff.name,
   };
@@ -682,9 +735,14 @@ export async function createEvent(request: Request, body: unknown) {
 export async function ownedEvent(request: Request, eventId: string) {
   const staff = await requireStaff(request);
   if (!ID_PATTERN.test(eventId)) throw new PlatformError(404, "Event was not found.");
+  const cached = cachedEvent<StudioEvent>(eventId);
+  if (cached) return { staff, event: cached };
   const snapshot = await adminDb.collection("events").doc(eventId).get();
+  recordFirestoreRead("events.doc", snapshot.exists ? 1 : 0);
   if (!snapshot.exists) throw new PlatformError(404, "Event was not found.");
-  return { staff, event: eventFrom(eventId, snapshot.data() ?? {}) };
+  const event = eventFrom(eventId, snapshot.data() ?? {});
+  setCachedEvent(eventId, event);
+  return { staff, event };
 }
 
 export async function getEvent(request: Request, eventId: string) {
@@ -760,6 +818,7 @@ async function eventMedia(eventId: string, subGalleryId?: string): Promise<Media
   const snapshot = subGalleryId
     ? await assets.where("status", "==", "completed").where("subGalleryId", "==", subGalleryId).get()
     : await assets.where("status", "==", "completed").get();
+  recordFirestoreRead(subGalleryId ? "events.assets.folder" : "events.assets.completed", snapshot.size);
   return snapshot.docs
     .map((doc) => ({
       assetId: doc.id,
@@ -779,11 +838,13 @@ async function eventMedia(eventId: string, subGalleryId?: string): Promise<Media
 
 async function selectedIds(eventId: string) {
   const snapshot = await adminDb.collection("events").doc(eventId).collection("selections").get();
+  recordFirestoreRead("events.selections", snapshot.size);
   return new Set(snapshot.docs.map((doc) => doc.id));
 }
 
 async function favouriteIds(eventId: string) {
   const snapshot = await adminDb.collection("events").doc(eventId).collection("favourites").get();
+  recordFirestoreRead("events.favourites", snapshot.size);
   return new Set(snapshot.docs.map((doc) => doc.id));
 }
 
@@ -800,7 +861,6 @@ async function downloadedIds(eventId: string, clientId: string) {
 }
 
 export async function deleteMedia(request: Request, eventId: string, assetId: string, force = false) {
-  await requireOwner(request);
   await ownedEvent(request, eventId);
   if (!ID_PATTERN.test(assetId)) throw new PlatformError(404, "Media was not found.");
   const ref = adminDb.collection("events").doc(eventId).collection("assets").doc(assetId);
@@ -842,6 +902,7 @@ export async function deleteMedia(request: Request, eventId: string, assetId: st
   await adminDb.collection("uploadAssets").doc(assetId).delete().catch(() => undefined);
   if (selection.exists) await selection.ref.delete();
   if (favourite.exists) await favourite.ref.delete();
+  await adminDb.collection("events").doc(eventId).collection("downloadApprovals").doc(assetId).delete().catch(() => undefined);
   const history = await adminDb.collection("events").doc(eventId).collection("downloadHistory").where("assetId", "==", assetId).get();
   await Promise.all(history.docs.map((doc) => doc.ref.delete()));
   await adminDb.collection("events").doc(eventId).update({
@@ -895,15 +956,16 @@ export async function clientHome(request: Request) {
 export async function clientGallery(request: Request, eventId: string, subGalleryId?: string) {
   const { session, event } = await clientEvent(request, eventId);
   assertClientGalleryUnlocked(event);
-  const [media, selections, favourites, downloaded, subGalleries, album, downloadableIds] = await Promise.all([
+  const [media, selections, favourites, downloaded, subGalleries, album, approvalMap] = await Promise.all([
     eventMedia(eventId, subGalleryId),
     selectedIds(eventId),
     favouriteIds(eventId),
     downloadedIds(eventId, session.uid),
     listSubGalleries(eventId, { ensureDefault: true }),
     getOrCreateAlbum(eventId),
-    import("./studio/final-photographs").then((mod) => mod.finalPhotographDownloadIds(eventId)),
+    import("./studio/selection-downloads").then((mod) => mod.downloadApprovalMap(eventId)),
   ]);
+  const downloadApproved = clientDownloadPermitted(event);
   await logActivity({
     type: "gallery_viewed",
     clientId: event.clientId,
@@ -916,13 +978,17 @@ export async function clientGallery(request: Request, eventId: string, subGaller
     event,
     subGalleries: foldersForClientPortal(subGalleries),
     album,
-    media: media.map((item) => ({
-      ...item,
-      selected: selections.has(item.assetId),
-      favourite: favourites.has(item.assetId),
-      downloaded: downloaded.has(item.assetId),
-      downloadable: downloadableIds.has(item.assetId),
-    })),
+    media: media.map((item) => {
+      const approval = approvalMap.get(item.assetId);
+      return {
+        ...item,
+        selected: selections.has(item.assetId),
+        favourite: favourites.has(item.assetId),
+        downloaded: downloaded.has(item.assetId),
+        downloadable: downloadApproved,
+        downloadApprovalStatus: selections.has(item.assetId) ? (approval ?? "none") : undefined,
+      };
+    }),
     selectedCount: selections.size,
     remaining: Math.max(0, event.selectionLimit - selections.size),
     downloadLimit: event.downloadLimit,
@@ -933,6 +999,60 @@ export async function clientGallery(request: Request, eventId: string, subGaller
     favouriteRemaining: Math.max(0, event.favouriteLimit - favourites.size),
     downloadPermissionStatus: event.downloadPermissionStatus,
   };
+}
+
+export async function clientSelectedPhotos(request: Request) {
+  const session = await requireClient(request);
+  const snapshot = await adminDb.collection("events").where("clientId", "==", session.uid).get();
+  const events = snapshot.docs
+    .map((doc) => eventFrom(doc.id, doc.data()))
+    .filter((event) => event.status !== "cancelled" && !event.archived);
+  const { downloadApprovalMap } = await import("./studio/selection-downloads");
+  const galleries = await Promise.all(
+    events.map(async (event) => {
+      const [selections, approvals, assets] = await Promise.all([
+        selectedIds(event.id),
+        downloadApprovalMap(event.id),
+        eventMedia(event.id),
+      ]);
+      const byId = new Map(assets.map((item) => [item.assetId, item]));
+      const photos = [...selections]
+        .map((assetId) => {
+          const item = byId.get(assetId);
+          if (!item) return null;
+          const approval = approvals.get(assetId) ?? "none";
+          return {
+            assetId,
+            filename: item.filename,
+            contentType: item.contentType,
+            subGalleryId: item.subGalleryId,
+            approval,
+            downloadable: clientDownloadPermitted(event) && approval === "approved",
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      return {
+        eventId: event.id,
+        eventName: event.name,
+        downloadPermissionStatus: event.downloadPermissionStatus,
+        downloadsEnabled: event.downloadsEnabled,
+        downloadRequestAt: event.downloadRequestAt,
+        downloadResolvedAt: event.downloadResolvedAt,
+        awaiting: photos.filter((photo) => photo.approval === "pending"),
+        approved: photos.filter((photo) => photo.approval === "approved"),
+        rejected: photos.filter((photo) => photo.approval === "rejected"),
+        notRequested: photos.filter((photo) => photo.approval === "none"),
+        photos,
+      };
+    }),
+  );
+  return { galleries: galleries.filter((gallery) => gallery.photos.length > 0) };
+}
+
+export async function staffDownloadRequests(request: Request) {
+  await requireStaff(request);
+  const { listPendingDownloadRequestsForStaff } = await import("./studio/selection-downloads");
+  return { requests: await listPendingDownloadRequestsForStaff() };
 }
 
 export async function toggleSelection(request: Request, eventId: string, body: unknown) {
@@ -1160,19 +1280,13 @@ export async function mediaUrl(request: Request, assetId: string, download: bool
     throw new PlatformError(404, "Media was not found.");
   }
   let objectKey = key;
+  if (session.role === "client" && !download) {
+    throw new ForbiddenError("Use gallery previews to view photographs. Downloads require studio approval.");
+  }
   if (session.role === "client" && download) {
     if (!clientDownloadPermitted(event)) {
       throw new ForbiddenError("Download permission has not been approved for this gallery.");
     }
-    const { prepareFinalDownloadSet } = await import("./studio/final-photographs");
-    const prepared = await prepareFinalDownloadSet(eventId);
-    const file = prepared.files.find((item) => item.assetId === assetId);
-    if (!file) {
-      const reason = prepared.excluded.find((item) => item.assetId === assetId)?.reason;
-      if (reason === "missing") throw new PlatformError(404, "This photograph is not available for download.");
-      throw new ForbiddenError("This photograph is not approved for download.");
-    }
-    objectKey = file.storageKey;
   }
   const isVideo = String(asset.data()?.contentType ?? "").startsWith("video/");
   if (session.role === "client" && download) {

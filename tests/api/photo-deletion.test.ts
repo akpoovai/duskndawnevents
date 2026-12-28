@@ -113,10 +113,10 @@ describe("photo deletion", () => {
     expect(await photoExists("unrelated")).toBe(true);
   });
 
-  it("rejects staff and unauthenticated deletes without changing the photo", async () => {
+  it("allows staff to attempt deletes and rejects unauthenticated access", async () => {
     const staff = await api(`/api/admin/events/${eventId}/media/${assetId("fail")}`, staffToken, { method: "DELETE" });
     const anonymous = await api(`/api/admin/events/${eventId}/media/${assetId("fail")}`, null, { method: "DELETE" });
-    expect(staff.status).toBe(403);
+    expect(staff.status).toBe(503);
     expect(anonymous.status).toBe(401);
     expect(await photoExists("fail")).toBe(true);
     expect(await photoExists("unrelated")).toBe(true);

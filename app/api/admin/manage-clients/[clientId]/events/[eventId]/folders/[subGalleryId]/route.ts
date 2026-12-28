@@ -6,5 +6,5 @@ export async function GET(
   context: { params: Promise<{ clientId: string; eventId: string; subGalleryId: string }> },
 ) {
   const { eventId, subGalleryId } = await context.params;
-  return handlePlatform(() => getManageFolderSelections(request, eventId, subGalleryId));
+  return handlePlatform(request, () => getManageFolderSelections(request, eventId, subGalleryId));
 }

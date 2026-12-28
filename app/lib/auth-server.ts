@@ -1,6 +1,9 @@
 import "server-only";
 
+import { mapInfrastructureError, ServiceUnavailableError } from "./infrastructure-errors";
 import { adminAuth, adminDb } from "./firebase-admin";
+
+export { ServiceUnavailableError } from "./infrastructure-errors";
 
 const UNAUTHORIZED_MESSAGE = "Missing or invalid authorization token.";
 
@@ -87,10 +90,10 @@ export async function requireAuthenticatedUser(request: Request): Promise<Authen
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? String((error as { code: unknown }).code) : "";
     if (code === "auth/user-disabled") throw new ForbiddenError("This account is inactive.");
-    if (error instanceof UnauthorizedError || isInvalidTokenError(error)) {
+    if (error instanceof UnauthorizedError || isInvalidTokenError(error) || code.startsWith("auth/")) {
       throw new UnauthorizedError();
     }
-    throw new Error("Could not verify the authorization token.");
+    throw mapInfrastructureError(error) ?? new ServiceUnavailableError("Authentication is temporarily unavailable.");
   }
 }
 

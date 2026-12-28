@@ -144,6 +144,13 @@ function Frame({ children }: { children: React.ReactNode }) {
           >
             Albums
           </Link>
+          <Link
+            href="/client/selected-photos"
+            aria-current={pathname.startsWith("/client/selected-photos") ? "page" : undefined}
+            onClick={() => setNavOpen(false)}
+          >
+            Selected Photos
+          </Link>
         </nav>
         <button className="client-logout client-logout--drawer" type="button" onClick={logOut} disabled={leaving}>
           Log out
@@ -161,6 +168,9 @@ function Frame({ children }: { children: React.ReactNode }) {
             </Link>
             <Link href="/client/albums" aria-current={pathname.startsWith("/client/albums") ? "page" : undefined}>
               Albums
+            </Link>
+            <Link href="/client/selected-photos" aria-current={pathname.startsWith("/client/selected-photos") ? "page" : undefined}>
+              Selected Photos
             </Link>
           </nav>
           <ClientNotificationBell />

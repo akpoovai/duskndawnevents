@@ -51,10 +51,28 @@
 .panel-side {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 16px;
   padding: 28px 16px 20px;
   background: #202321;
   color: #f5f2ec;
+}
+
+.panel-side-nav-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.panel-side-footer {
+  flex: none;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.panel-side-footer button {
+  width: 100%;
+  margin-top: 0;
 }
 
 .panel-brand {
@@ -812,12 +830,28 @@
   display: none;
 }
 
+.photo-card-media {
+  position: relative;
+}
+
 .photo-icon-bar {
   position: absolute;
   right: 8px;
   bottom: 8px;
   display: flex;
   gap: 6px;
+}
+
+.photo-icon-bar--overlay {
+  z-index: 2;
+  right: 6px;
+  bottom: 6px;
+}
+
+.photo-card--staff-manage .photo-icon {
+  width: 34px;
+  height: 34px;
+  box-shadow: 0 2px 8px rgba(24, 24, 24, 0.18);
 }
 
 .photo-card--icons .photo-card > button {
@@ -1813,7 +1847,7 @@
     max-width: 100%;
     margin: 0;
     padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
-    overflow: auto;
+    overflow: hidden;
     overscroll-behavior: contain;
     transform: translateX(-105%);
     transition: transform 220ms ease;
@@ -1832,12 +1866,15 @@
     grid-template-columns: 1fr;
   }
 
-  .panel-side button {
-    margin-top: auto;
+  .panel-side-footer button {
+    margin-top: 0;
   }
 
   .panel-main {
     padding: 16px clamp(14px, 3.5vw, 28px) max(40px, env(safe-area-inset-bottom));
+    overflow-y: visible;
+    height: auto;
+    max-height: none;
   }
 
   .panel-stats,
@@ -1902,10 +1939,34 @@
 
   .panel-side-head {
     display: block;
+    flex: none;
   }
 
   .panel-side-head .panel-side-close {
     display: none;
+  }
+
+  .panel-shell {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .panel-side {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .panel-main {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 

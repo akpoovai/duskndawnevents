@@ -17,7 +17,7 @@ function mapFolderError(error: unknown): never {
 
 export async function PATCH(request: Request, context: { params: Promise<{ eventId: string; subGalleryId: string }> }) {
   const { eventId, subGalleryId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await ownedEvent(request, eventId);
     const body = await readJson(request);
     try {
@@ -30,7 +30,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ event
 
 export async function DELETE(request: Request, context: { params: Promise<{ eventId: string; subGalleryId: string }> }) {
   const { eventId, subGalleryId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await ownedEvent(request, eventId);
     try {
       return await deleteSubGallery(eventId, subGalleryId);

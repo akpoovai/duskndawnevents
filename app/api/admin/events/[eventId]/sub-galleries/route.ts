@@ -4,7 +4,7 @@ import { handlePlatform, ownedEvent, readJson } from "../../../../../lib/studio/
 
 export async function GET(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await ownedEvent(request, eventId);
     return listSubGalleries(eventId);
   });
@@ -12,7 +12,7 @@ export async function GET(request: Request, context: { params: Promise<{ eventId
 
 export async function POST(request: Request, context: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await context.params;
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await ownedEvent(request, eventId);
     const body = await readJson(request);
     const record = body as { name?: unknown; date?: unknown };

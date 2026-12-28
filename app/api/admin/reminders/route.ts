@@ -3,7 +3,7 @@ import { createAdminReminder, listAdminReminders } from "../../../lib/studio/adm
 import { requireStaffSession } from "../../../lib/studio/session";
 
 export async function GET(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     const month = new URL(request.url).searchParams.get("month") ?? undefined;
     return listAdminReminders(month ?? undefined);
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return handlePlatform(async () => {
+  return handlePlatform(request, async () => {
     await requireStaffSession(request);
     return createAdminReminder((await readJson(request)) as Record<string, unknown>);
   });
