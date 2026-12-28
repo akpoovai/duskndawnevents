@@ -1094,47 +1094,87 @@ h2,
 
 .float-stack {
   position: fixed;
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
+  right: 60px;
+  bottom: 50px;
   z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(6px, 1.8vw, 10px);
+  gap: 10px;
 }
 
-.site .float-action {
+.site .float-call,
+.site .float-whatsapp,
+.site .float-email {
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.3s ease-in-out;
+}
+
+.site .float-call {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: clamp(40px, 11vw, 46px);
-  height: clamp(40px, 11vw, 46px);
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
+  background-color: #25d366;
   color: #fff;
-  text-decoration: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-.site .float-action--phone {
-  background: #3f8f63;
+.site .float-whatsapp {
+  display: block;
+  width: 70px;
+  height: 70px;
+  background: none;
 }
 
-.site .float-action--whatsapp {
-  background: #25d366;
+.site .float-email {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
 }
 
-.site .float-action--email {
-  background: #5c5a55;
+.float-call svg {
+  display: block;
+  width: 30px;
+  height: 30px;
 }
 
-.float-action:hover {
-  transform: scale(1.06);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+.float-whatsapp svg {
+  display: block;
+  width: 70px;
+  height: 70px;
 }
 
-.float-action:focus-visible {
-  outline: 2px solid #fff;
+.float-email svg {
+  display: block;
+  width: 34px;
+  height: 34px;
+}
+
+.float-call:hover,
+.float-whatsapp:hover,
+.float-email:hover {
+  transform: scale(1.1);
+}
+
+.float-call:active,
+.float-whatsapp:active,
+.float-email:active {
+  transform: scale(0.96);
+}
+
+.float-call:focus-visible,
+.float-whatsapp:focus-visible,
+.float-email:focus-visible {
+  outline: 2px solid #128c7e;
   outline-offset: 3px;
 }
 
@@ -1267,6 +1307,38 @@ h2,
 }
 
 @media (max-width: 640px) {
+  .float-stack {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+
+  .site .float-call,
+  .site .float-email {
+    width: 52px;
+    height: 52px;
+  }
+
+  .float-call svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  .site .float-whatsapp {
+    width: 58px;
+    height: 58px;
+  }
+
+  .float-whatsapp svg {
+    width: 58px;
+    height: 58px;
+  }
+
+  .float-email svg {
+    width: 30px;
+    height: 30px;
+  }
+
   .footer-gallery {
     padding-top: 44px;
   }
@@ -1348,7 +1420,9 @@ h2,
   .dropdown,
   .button,
   .quotes-track,
-  .float-action,
+  .float-call,
+  .float-whatsapp,
+  .float-email,
   .works-lightbox,
   .folio-lightbox,
   .folio-shot img,
