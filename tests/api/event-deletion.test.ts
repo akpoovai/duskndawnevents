@@ -200,7 +200,8 @@ describe("event deletion", () => {
 
     const response = await api(`/api/admin/events/${id}`, ownerToken, { method: "DELETE" });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ deleted: true });
+    const body = (await response.json()) as { deleted?: boolean };
+    expect(body.deleted).toBe(true);
 
     expect((await database.collection("events").doc(id).get()).exists).toBe(false);
     for (const name of ["assets", "selections", "favourites", "subGalleries", "members", "downloadHistory", "albums", "albumRevisions", "uploadIdempotency"]) {
@@ -305,7 +306,8 @@ describe("event deletion", () => {
 
     const second = await api(`/api/admin/events/${id}`, ownerToken, { method: "DELETE" });
     expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ deleted: true });
+    const secondBody = (await second.json()) as { deleted?: boolean };
+    expect(secondBody.deleted).toBe(true);
     expect((await database.collection("events").doc(id).get()).exists).toBe(false);
     expect((await database.collection("events").doc(id).collection("assets").doc("photo").get()).exists).toBe(false);
     expect((await database.collection("events").doc(id).collection("selections").doc("photo").get()).exists).toBe(false);

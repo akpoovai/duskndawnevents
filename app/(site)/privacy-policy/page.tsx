@@ -1,12 +1,13 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { PolicyDocument } from "../../components/policy-document";
 import { contact } from "../../content/site";
+import { pageMetadata } from "../../lib/seo/metadata";
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: "Privacy Policy | Dusk & Dawn Events",
   description: "How Dusk & Dawn Events collects, stores, and uses information shared through the website and client galleries.",
-};
+  path: "/privacy-policy",
+});
 
 export default function PrivacyPolicyPage() {
   return (

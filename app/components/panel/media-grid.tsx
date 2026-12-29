@@ -97,6 +97,89 @@ function SelectGlyph({ active }: { active: boolean }) {
   );
 }
 
+function isClientMedia(item: MediaRecord) {
+  return item.contentType.startsWith("image/") || item.contentType.startsWith("video/");
+}
+
+function ClientPhotoActionButtons({
+  item,
+  busy,
+  selectable,
+  downloads,
+  setBusy,
+  onFavourite,
+  onSelect,
+  onDownload,
+}: {
+  item: MediaRecord;
+  busy: string;
+  selectable?: boolean;
+  downloads?: boolean;
+  setBusy: (id: string) => void;
+  onFavourite?: (assetId: string, favourite: boolean) => Promise<void>;
+  onSelect?: (assetId: string, selected: boolean) => Promise<void>;
+  onDownload: (assetId: string) => Promise<boolean>;
+}) {
+  const disabled = busy === item.assetId;
+  const showFavourite = Boolean(onFavourite) && isClientMedia(item);
+  const showSelect = Boolean(selectable && onSelect) && isClientMedia(item);
+  const showDownload = Boolean(downloads && item.downloadable !== false) && isClientMedia(item);
+  if (!showFavourite && !showSelect && !showDownload) return null;
+
+  return (
+    <div className="photo-client-actions" role="toolbar" aria-label={`Actions for ${item.filename}`}>
+      {showFavourite && (
+        <button
+          type="button"
+          className={`photo-client-action photo-client-action--favourite${item.favourite ? " is-active" : ""}`}
+          disabled={disabled}
+          title={item.favourite ? "Remove favourite" : "Add favourite"}
+          aria-pressed={Boolean(item.favourite)}
+          onClick={async (event) => {
+            event.stopPropagation();
+            setBusy(item.assetId);
+            await onFavourite!(item.assetId, !item.favourite).finally(() => setBusy(""));
+          }}
+        >
+          {item.favourite ? "UNFAVOURITE" : "FAVOURITE"}
+        </button>
+      )}
+      {showSelect && (
+        <button
+          type="button"
+          className={`photo-client-action photo-client-action--select${item.selected ? " is-active" : ""}`}
+          disabled={disabled}
+          title={item.selected ? "Deselect" : "Select for album"}
+          aria-pressed={Boolean(item.selected)}
+          onClick={async (event) => {
+            event.stopPropagation();
+            setBusy(item.assetId);
+            await onSelect!(item.assetId, !item.selected).finally(() => setBusy(""));
+          }}
+        >
+          {item.selected ? "SELECTED" : "SELECT"}
+        </button>
+      )}
+      {showDownload && (
+        <button
+          type="button"
+          className={`photo-client-action photo-client-action--download${item.downloaded ? " is-active" : ""}`}
+          disabled={disabled}
+          title={item.downloaded ? "Downloaded" : "Download"}
+          aria-pressed={Boolean(item.downloaded)}
+          onClick={async (event) => {
+            event.stopPropagation();
+            setBusy(item.assetId);
+            await onDownload(item.assetId).finally(() => setBusy(""));
+          }}
+        >
+          {disabled && !item.downloaded ? "…" : item.downloaded ? "DOWNLOADED" : "DOWNLOAD"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function MediaGrid({
   items,
   call,
@@ -145,6 +228,7 @@ export function MediaGrid({
   const [playback, setPlayback] = useState<{ assetId: string; src: string; error: string } | null>(null);
   const [busy, setBusy] = useState("");
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+  const [downloadedLocally, setDownloadedLocally] = useState<Record<string, true>>({});
   const [visible, setVisible] = useState(24);
   const [pendingDelete, setPendingDelete] = useState<MediaRecord | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -371,7 +455,7 @@ export function MediaGrid({
     };
   }, []);
 
-  async function downloadAsset(assetId: string) {
+  async function downloadAsset(assetId: string): Promise<boolean> {
     setBusy(assetId);
     setDownloadErrors((current) => {
       const next = { ...current };
@@ -390,12 +474,21 @@ export function MediaGrid({
       document.body.appendChild(link);
       link.click();
       link.remove();
+      setDownloadedLocally((current) => ({ ...current, [assetId]: true }));
+      return true;
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : "This file could not be downloaded.";
       setDownloadErrors((current) => ({ ...current, [assetId]: message }));
+      return false;
     } finally {
       setBusy("");
     }
+  }
+
+  function clientActionItem(item: MediaRecord): MediaRecord {
+    if (!clientCompactOverlay) return item;
+    const downloaded = item.downloaded === true || downloadedLocally[item.assetId] === true;
+    return downloaded === item.downloaded ? item : { ...item, downloaded };
   }
 
   const current = open === null ? null : shown[open];
@@ -549,58 +642,19 @@ export function MediaGrid({
                   </div>
                 )}
               </button>
-              {clientCompactOverlay ? (
-                <div className="photo-icon-bar photo-icon-bar--overlay photo-icon-bar--client" role="toolbar" aria-label={`Actions for ${item.filename}`}>
-                  {onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
-                    <button
-                      type="button"
-                      className={`photo-icon photo-icon--heart${item.favourite ? " is-on" : ""}`}
-                      disabled={busy === item.assetId}
-                      title={item.favourite ? "Remove favourite" : "Favourite"}
-                      aria-label={item.favourite ? "Remove favourite" : "Favourite"}
-                      onClick={async (event) => {
-                        event.stopPropagation();
-                        setBusy(item.assetId);
-                        await onFavourite(item.assetId, !item.favourite).finally(() => setBusy(""));
-                      }}
-                    >
-                      <HeartGlyph active={Boolean(item.favourite)} />
-                    </button>
-                  )}
-                  {selectable && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
-                    <button
-                      type="button"
-                      className={`photo-icon photo-icon--select${item.selected ? " is-on" : ""}`}
-                      disabled={busy === item.assetId}
-                      title={item.selected ? "Unselect for album" : "Select for album"}
-                      aria-label={item.selected ? "Unselect for album" : "Select for album"}
-                      onClick={async (event) => {
-                        event.stopPropagation();
-                        setBusy(item.assetId);
-                        await onSelect?.(item.assetId, !item.selected).finally(() => setBusy(""));
-                      }}
-                    >
-                      <SelectGlyph active={Boolean(item.selected)} />
-                    </button>
-                  )}
-                  {downloads && item.downloadable !== false && (
-                    <button
-                      type="button"
-                      className="photo-icon photo-icon--download"
-                      disabled={busy === item.assetId}
-                      title={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
-                      aria-label={item.contentType.startsWith("video/") ? "Download video" : "Download photograph"}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void downloadAsset(item.assetId);
-                      }}
-                    >
-                      {busy === item.assetId ? <span className="photo-icon-busy">…</span> : <DownloadGlyph />}
-                    </button>
-                  )}
-                </div>
-              ) : null}
             </div>
+            {clientCompactOverlay ? (
+              <ClientPhotoActionButtons
+                item={clientActionItem(item)}
+                busy={busy}
+                selectable={selectable}
+                downloads={downloads}
+                setBusy={setBusy}
+                onFavourite={onFavourite}
+                onSelect={onSelect}
+                onDownload={(assetId) => downloadAsset(assetId)}
+              />
+            ) : null}
             {staffPhotoManagement ? (
               <footer className="photo-card-footer photo-card-footer--staff">
                 <strong className="photo-card-filename">{item.filename}</strong>
@@ -701,8 +755,8 @@ export function MediaGrid({
                     type="button"
                     className={`photo-icon photo-icon--select${item.selected ? " is-on" : ""}`}
                     disabled={busy === item.assetId}
-                    title={item.selected ? "Unselect for album" : "Select for album"}
-                    aria-label={item.selected ? "Unselect for album" : "Select for album"}
+                    title={item.selected ? "Deselect" : "Select"}
+                    aria-label={item.selected ? "Deselect" : "Select"}
                     onClick={async () => {
                       setBusy(item.assetId);
                       await onSelect?.(item.assetId, !item.selected).finally(() => setBusy(""));
@@ -760,7 +814,7 @@ export function MediaGrid({
                   </button>
                 )}
               </div>
-            ) : !staffPhotoManagement && !studioGallery ? (
+            ) : !staffPhotoManagement && !studioGallery && !clientCompactOverlay ? (
               <>
                 {item.favourite && <span className="selected-mark">♥</span>}
                 {item.selected && <span className="selected-mark">Selected</span>}
@@ -787,7 +841,7 @@ export function MediaGrid({
                         await onSelect?.(item.assetId, !item.selected).finally(() => setBusy(""));
                       }}
                     >
-                      {item.selected ? "Unselect" : "Select for album"}
+                      {item.selected ? "Unselect" : "Select"}
                     </button>
                   )}
                   {onMove && subGalleries && (

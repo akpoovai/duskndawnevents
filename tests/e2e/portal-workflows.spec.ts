@@ -186,7 +186,7 @@ test("a client sees an empty dashboard, then their own gallery, and not another 
   await expect(clientPage.getByText("Your Gallery Is Being Prepared")).toHaveCount(0);
   await clientPage.getByRole("button", { name: "Favourite" }).click();
   await expect(clientPage.getByRole("button", { name: "Remove favourite" })).toBeVisible();
-  await clientPage.getByRole("button", { name: "Select for album" }).click();
+  await clientPage.getByRole("button", { name: "SELECT" }).click();
   await expect(clientPage.getByRole("button", { name: "Unselect for album" })).toBeVisible();
   await clientPage.getByRole("button", { name: "Log out" }).click();
   await expect(clientPage).toHaveURL(/\/client\/login$/);

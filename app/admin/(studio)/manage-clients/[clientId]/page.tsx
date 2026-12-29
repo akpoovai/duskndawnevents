@@ -316,15 +316,15 @@ export default function ManageClientDetailPage() {
       {galleryDelete ? (
         <DeleteGalleryDialog
           galleryName={galleryDelete.name}
+          eventId={galleryDelete.eventId}
+          call={call}
           onCancel={() => {
             if (!galleryDeleteBusy) setGalleryDelete(null);
           }}
-          onConfirm={async () => {
+          onComplete={async (note) => {
             setGalleryDeleteBusy(true);
             try {
-              const result = await call(`/api/admin/events/${galleryDelete.eventId}`, { method: "DELETE" });
               setGalleryDelete(null);
-              const note = String((result as { message?: string }).message ?? "");
               setMessage(note || "Gallery permanently deleted.");
               setError("");
               await load();

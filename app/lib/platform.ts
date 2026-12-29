@@ -793,11 +793,32 @@ export async function updateEvent(request: Request, eventId: string, body: unkno
 }
 
 export async function deleteEvent(request: Request, eventId: string) {
-  await requireStaff(request);
+  const session = await requireStaff(request);
   await ownedEvent(request, eventId);
   try {
     const { permanentlyDeleteGallery } = await import("./studio/gallery-permanent-delete");
-    return await permanentlyDeleteGallery(eventId);
+    return await permanentlyDeleteGallery(eventId, session.uid);
+  } catch (error) {
+    if (error instanceof EventCleanupError) {
+      throw new PlatformError(error.message === "Event was not found." ? 404 : 503, error.message);
+    }
+    throw error;
+  }
+}
+
+export async function advanceEventDeletionJob(request: Request, eventId: string, jobId: string) {
+  const session = await requireStaff(request);
+  await ownedEvent(request, eventId);
+  const { adminDb } = await import("./firebase-admin");
+  const ID = /^[A-Za-z0-9_-]{1,128}$/;
+  if (!ID.test(jobId)) throw new PlatformError(404, "Deletion job was not found.");
+  const snap = await adminDb.collection("galleryDeletionJobs").doc(jobId).get();
+  if (!snap.exists || String(snap.data()?.eventId ?? "") !== eventId) {
+    throw new PlatformError(404, "Deletion job was not found.");
+  }
+  try {
+    const { advanceGalleryDeletionJob } = await import("./studio/gallery-deletion-job");
+    return await advanceGalleryDeletionJob(jobId, session.uid);
   } catch (error) {
     if (error instanceof EventCleanupError) {
       throw new PlatformError(error.message === "Event was not found." ? 404 : 503, error.message);

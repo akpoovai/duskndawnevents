@@ -234,11 +234,11 @@ test("client views the gallery, keeps a selection after refresh, and cannot down
   await page.goto(`/client/events/${eventId}`);
   await expect(page.getByRole("heading", { level: 1, name: clientName })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open final.jpg" })).toBeVisible();
-  await page.getByRole("button", { name: "Select for album" }).first().click();
+  await page.getByRole("button", { name: "SELECT" }).first().click();
   await expect(page.getByRole("button", { name: "Unselect for album" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: "Unselect for album" })).toBeVisible();
-  await expect(page.locator(".photo-icon--download")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "DOWNLOAD" })).toHaveCount(0);
   await page.getByRole("button", { name: "Request download permission" }).click();
   await expect(page.getByText("Your download request is pending. The studio will notify you when it is reviewed.")).toBeVisible();
 });
@@ -261,7 +261,7 @@ test("owner approves downloads and the client downloads only the authorised phot
   await signIn(page, "/client/login", clientEmail, clientPassword, "VIEW YOUR GALLERY", /\/client$/);
   await page.goto(`/client/events/${eventId}`);
   await expect(page.getByText("Your download permission is approved. Use the Downloads menu when you are ready.")).toBeVisible();
-  await expect(page.locator(".photo-icon--download")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "DOWNLOAD" })).toHaveCount(1);
 
   await page.getByRole("button", { name: "Notifications" }).click();
   await expect(page.getByText("Download permission approved")).toBeVisible();
@@ -270,7 +270,7 @@ test("owner approves downloads and the client downloads only the authorised phot
   const downloadResponse = page.waitForResponse(
     (response) => response.url().includes(`/api/media/${finalPhotoId}`) && response.url().includes("download=1"),
   );
-  await page.locator(".photo-icon--download").click();
+  await page.getByRole("button", { name: "DOWNLOAD" }).click();
   expect((await downloadResponse).status()).toBe(200);
 
   const extra = await api(`/api/media/${extraPhotoId}?download=1`, clientToken);

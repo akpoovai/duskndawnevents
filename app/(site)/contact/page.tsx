@@ -1,14 +1,16 @@
-import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ContactLocationSection } from "../../components/contact-location-section";
 import { ContactReveal } from "../../components/contact-reveal";
 import { EnquiryContactSection } from "../../components/enquiry-contact-section";
 import { contact } from "../../content/site";
+import { pageMetadata } from "../../lib/seo/metadata";
 
-export const metadata: Metadata = {
-  title: "Contact | Dusk & Dawn Events",
-  description: "Contact Dusk & Dawn Events about wedding photography and films.",
-};
+export const metadata = pageMetadata({
+  title: "Contact Dusk & Dawn Events | Wedding Photography Enquiries India",
+  description:
+    "Enquire about wedding photography, candid coverage, pre-wedding shoots and cinematic films across India. Call, WhatsApp or message Dusk & Dawn Events.",
+  path: "/contact",
+});
 
 export default function ContactPage() {
   return (

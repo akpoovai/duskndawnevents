@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
 import { PolicyDocument } from "../../components/policy-document";
+import { pageMetadata } from "../../lib/seo/metadata";
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: "Terms & Conditions | Dusk & Dawn Events",
   description: "Booking, payment, coverage, album, and delivery conditions for Dusk & Dawn Events.",
-};
+  path: "/terms-and-conditions",
+});
 
 export default function TermsPage() {
   return (

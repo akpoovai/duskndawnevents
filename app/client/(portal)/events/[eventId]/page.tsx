@@ -286,7 +286,7 @@ export default function ClientGalleryPage() {
             <select value={filter} onChange={(e) => setFilter(e.target.value as GalleryFilter)} aria-label="Gallery filter">
               <option value="all">All photos</option>
               <option value="favourites">Favourites</option>
-              <option value="selected">Selected for album</option>
+              <option value="selected">Selected</option>
             </select>
           </label>
         </div>

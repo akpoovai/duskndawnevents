@@ -1,10 +1,11 @@
 import "server-only";
 
 import { AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
-import type { DocumentReference } from "firebase-admin/firestore";
 import { adminDb } from "../firebase-admin";
 import { getR2BucketName, r2Client } from "../r2";
-import { deleteStoredObject, isMissingStorageObject } from "../r2-delete";
+import { deleteStoredObjects, isMissingStorageObject } from "../r2-delete";
+import { bulkDeleteDocumentRefs, deleteCollectionByListing } from "./firestore-bulk-delete";
+import { buildEventDeletionPlan, type EventDeletionPlan } from "./event-deletion-plan";
 
 const REMOVED_SUBCOLLECTIONS = [
   "assets",
@@ -13,26 +14,19 @@ const REMOVED_SUBCOLLECTIONS = [
   "subGalleries",
   "members",
   "downloadHistory",
+  "downloadApprovals",
   "albums",
   "albumRevisions",
   "uploadIdempotency",
   "finalPhotographs",
 ] as const;
 
+const MULTIPART_ABORT_CONCURRENCY = 12;
+
 export class EventCleanupError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "EventCleanupError";
-  }
-}
-
-function storedKey(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-async function deleteRefs(refs: DocumentReference[]) {
-  for (let index = 0; index < refs.length; index += 100) {
-    await Promise.all(refs.slice(index, index + 100).map((ref) => ref.delete()));
   }
 }
 
@@ -53,109 +47,95 @@ async function abortOpenUpload(key: string, uploadId: string) {
   }
 }
 
-function rememberOpenUpload(target: Map<string, { key: string; uploadId: string }>, data: FirebaseFirestore.DocumentData) {
-  const key = storedKey(data.key);
-  const uploadId = data.uploadId;
-  if (!key || data.status === "completed" || typeof uploadId !== "string" || !uploadId) return;
-  target.set(`${key}\n${uploadId}`, { key, uploadId });
+export async function abortOpenMultipartUploads(uploads: EventDeletionPlan["openUploads"]) {
+  for (let index = 0; index < uploads.length; index += MULTIPART_ABORT_CONCURRENCY) {
+    const slice = uploads.slice(index, index + MULTIPART_ABORT_CONCURRENCY);
+    await Promise.all(slice.map((upload) => abortOpenUpload(upload.key, upload.uploadId)));
+  }
+}
+
+export type StorageDeletionProgress = {
+  total: number;
+  deleted: number;
+  failedKeys: string[];
+};
+
+/**
+ * Removes R2 objects for an event. Returns failed keys (empty when fully successful).
+ */
+export async function deleteEventStorageKeys(
+  keys: readonly string[],
+  openUploads: EventDeletionPlan["openUploads"],
+): Promise<StorageDeletionProgress> {
+  await abortOpenMultipartUploads(openUploads);
+  const unique = [...new Set(keys)];
+  if (!unique.length) return { total: 0, deleted: 0, failedKeys: [] };
+
+  const result = await deleteStoredObjects(unique);
+  const removed = result.deleted + result.missing;
+  const failedKeys = result.failed.map((entry) => entry.key);
+  if (failedKeys.length) {
+    throw new EventCleanupError("The event files could not be removed. The event and its records were kept.");
+  }
+  return { total: unique.length, deleted: removed, failedKeys };
+}
+
+export async function deleteOwnedEventFirestore(eventId: string, plan: EventDeletionPlan) {
+  const eventRef = adminDb.collection("events").doc(eventId);
+
+  for (const project of plan.albumProjects) {
+    await bulkDeleteDocumentRefs(project.pageRefs);
+    await project.projectRef.delete();
+  }
+
+  const jobs = await adminDb.collection("downloadJobs").where("eventId", "==", eventId).get();
+  await bulkDeleteDocumentRefs(jobs.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
+
+  const uploadRows = await adminDb.collection("uploadAssets").where("eventId", "==", eventId).get();
+  await bulkDeleteDocumentRefs(uploadRows.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
+
+  const notices = await adminDb.collection("adminNotifications").where("eventId", "==", eventId).get();
+  await bulkDeleteDocumentRefs(notices.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
+
+  const reminderNotices = await adminDb.collection("adminNotifications").where("reminderId", "==", eventId).get();
+  const eventPath = `/events/${eventId}`;
+  await bulkDeleteDocumentRefs(
+    reminderNotices.docs
+      .filter((doc) => String(doc.data().eventId ?? "") === eventId || String(doc.data().href ?? "").includes(eventPath))
+      .map((doc) => doc.ref),
+  );
+
+  const portalForEvent = await adminDb.collection("clientPortalNotifications").where("albumId", "==", eventId).get();
+  await bulkDeleteDocumentRefs(portalForEvent.docs.filter((doc) => String(doc.data().albumId ?? "") === eventId).map((doc) => doc.ref));
+
+  for (const project of plan.albumProjects) {
+    const portalForProject = await adminDb.collection("clientPortalNotifications").where("albumId", "==", project.projectRef.id).get();
+    await bulkDeleteDocumentRefs(portalForProject.docs.filter((doc) => String(doc.data().albumId ?? "") === project.projectRef.id).map((doc) => doc.ref));
+  }
+
+  for (const name of REMOVED_SUBCOLLECTIONS) {
+    await deleteCollectionByListing(eventRef.collection(name));
+  }
+
+  await eventRef.delete();
 }
 
 export async function deleteOwnedEventData(eventId: string) {
-  const eventRef = adminDb.collection("events").doc(eventId);
-  const eventSnap = await eventRef.get();
-  if (!eventSnap.exists) throw new EventCleanupError("Event was not found.");
-
-  const keys = new Set<string>();
-  const openUploads = new Map<string, { key: string; uploadId: string }>();
-
-  const assets = await eventRef.collection("assets").get();
-  for (const doc of assets.docs) {
-    const key = storedKey(doc.data().key);
-    if (key) keys.add(key);
-    rememberOpenUpload(openUploads, doc.data());
-  }
-
-  const uploads = await adminDb.collection("uploadAssets").where("eventId", "==", eventId).get();
-  for (const doc of uploads.docs) {
-    if (String(doc.data().eventId ?? "") !== eventId) continue;
-    const key = storedKey(doc.data().key);
-    if (key) keys.add(key);
-    rememberOpenUpload(openUploads, doc.data());
-  }
-
-  const albums = await eventRef.collection("albums").get();
-  for (const doc of albums.docs) {
-    const key = storedKey(doc.data().designKey);
-    if (key) keys.add(key);
-  }
-
-  const revisions = await eventRef.collection("albumRevisions").get();
-  for (const doc of revisions.docs) {
-    const key = storedKey(doc.data().key);
-    if (key) keys.add(key);
-  }
-
-  const projects = await adminDb.collection("albumProjects").where("eventId", "==", eventId).get();
-  for (const project of projects.docs) {
-    if (String(project.data().eventId ?? "") !== eventId) continue;
-    const pages = await project.ref.collection("pages").get();
-    for (const page of pages.docs) {
-      const key = storedKey(page.data().imageKey);
-      if (key) keys.add(key);
-    }
-  }
+  const plan = await buildEventDeletionPlan(eventId);
+  if (!plan.eventExists) throw new EventCleanupError("Event was not found.");
 
   try {
-    for (const upload of openUploads.values()) {
-      await abortOpenUpload(upload.key, upload.uploadId);
+    const progress = await deleteEventStorageKeys(plan.storageKeys, plan.openUploads);
+    if (progress.failedKeys.length) {
+      throw new EventCleanupError("The event files could not be removed. The event and its records were kept.");
     }
-    for (const key of keys) {
-      await deleteStoredObject(key);
-    }
-  } catch {
+  } catch (error) {
+    if (error instanceof EventCleanupError) throw error;
     throw new EventCleanupError("The event files could not be removed. The event and its records were kept.");
   }
 
   try {
-    const ownedProjects = await adminDb.collection("albumProjects").where("eventId", "==", eventId).get();
-    const projectIds: string[] = [];
-    for (const project of ownedProjects.docs) {
-      if (String(project.data().eventId ?? "") !== eventId) continue;
-      projectIds.push(project.id);
-      const pages = await project.ref.collection("pages").listDocuments();
-      await deleteRefs(pages);
-      await project.ref.delete();
-    }
-
-    const jobs = await adminDb.collection("downloadJobs").where("eventId", "==", eventId).get();
-    await deleteRefs(jobs.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
-
-    const uploadRows = await adminDb.collection("uploadAssets").where("eventId", "==", eventId).get();
-    await deleteRefs(uploadRows.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
-
-    const notices = await adminDb.collection("adminNotifications").where("eventId", "==", eventId).get();
-    await deleteRefs(notices.docs.filter((doc) => String(doc.data().eventId ?? "") === eventId).map((doc) => doc.ref));
-
-    const reminderNotices = await adminDb.collection("adminNotifications").where("reminderId", "==", eventId).get();
-    const eventPath = `/events/${eventId}`;
-    await deleteRefs(
-      reminderNotices.docs
-        .filter((doc) => String(doc.data().eventId ?? "") === eventId || String(doc.data().href ?? "").includes(eventPath))
-        .map((doc) => doc.ref),
-    );
-
-    const portalForEvent = await adminDb.collection("clientPortalNotifications").where("albumId", "==", eventId).get();
-    await deleteRefs(portalForEvent.docs.filter((doc) => String(doc.data().albumId ?? "") === eventId).map((doc) => doc.ref));
-    for (const projectId of projectIds) {
-      const portalForProject = await adminDb.collection("clientPortalNotifications").where("albumId", "==", projectId).get();
-      await deleteRefs(portalForProject.docs.filter((doc) => String(doc.data().albumId ?? "") === projectId).map((doc) => doc.ref));
-    }
-
-    for (const name of REMOVED_SUBCOLLECTIONS) {
-      await deleteRefs(await eventRef.collection(name).listDocuments());
-    }
-
-    await eventRef.delete();
+    await deleteOwnedEventFirestore(eventId, plan);
   } catch {
     throw new EventCleanupError("Event cleanup did not finish. The event was kept so it can be deleted again.");
   }

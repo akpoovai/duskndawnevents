@@ -466,95 +466,90 @@
   letter-spacing: 0.04em;
 }
 
-.client-event .photo-card:has(.photo-icon--select.is-on) > button {
-  box-shadow: inset 0 0 0 1px #b69a78;
-}
-
-.client-event .photo-card:has(.photo-icon--select.is-on) > button::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  height: 3px;
-  background: #b69a78;
-  pointer-events: none;
-}
-
-.client-event .photo-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  min-width: 30px;
-  height: auto;
-  min-height: 30px;
-  padding: 2px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: #f5f2ec;
-  font-size: inherit;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
-  transition: transform 140ms ease, opacity 140ms ease;
-}
-
-.client-event .photo-icon--heart.is-on {
-  color: #c62828;
-}
-
-.client-event .photo-icon--select.is-on {
-  color: #2e7d32;
-}
-
-.client-event .photo-icon:hover:not(:disabled) {
-  transform: scale(1.08);
-}
-
-.client-event .photo-icon:focus-visible {
-  outline: 2px solid #f5f2ec;
-  outline-offset: 2px;
-}
-
-.client-event .photo-icon-glyph {
-  display: block;
-}
-
 .client-event .photo-card-media--client {
   position: relative;
 }
 
-.client-event .photo-card-media--client .photo-icon-bar--overlay {
-  z-index: 2;
-  opacity: 1;
+.client-event .photo-card--client-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 
-.client-event .photo-card--client-actions {
-  gap: 4px;
+.client-event .photo-client-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  padding-top: 8px;
+}
+
+.client-event .photo-client-action {
+  flex: 1 1 calc(33.333% - 6px);
+  min-width: 5.5rem;
+  min-height: 36px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #e5ded4;
+  border-radius: 2px;
+  background: #fff;
+  color: #202321;
+  font-family: var(--font-inter), Inter, sans-serif;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.client-event .photo-client-action:hover:not(:disabled) {
+  border-color: #202321;
+}
+
+.client-event .photo-client-action:focus-visible {
+  outline: 2px solid #202321;
+  outline-offset: 2px;
+}
+
+.client-event .photo-client-action:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.client-event .photo-client-action.is-active {
+  background: #202321;
+  border-color: #202321;
+  color: #fff;
 }
 
 .client-event .photo-download-error {
   margin: 0;
-  padding: 4px 6px 0;
+  padding: 4px 0 0;
   font-size: 0.72rem;
   line-height: 1.3;
 }
 
-.client-event .photo-icon-busy {
-  font-size: 1rem;
-  line-height: 1;
-}
-
-@media (hover: hover) {
-  .client-event .photo-card:not(.photo-card--client-actions) .photo-icon-bar {
-    opacity: 0;
-    transition: opacity 160ms ease;
+@media (max-width: 480px) {
+  .client-event .photo-client-actions {
+    gap: 5px;
   }
 
-  .client-event .photo-card:not(.photo-card--client-actions):hover .photo-icon-bar,
-  .client-event .photo-card:not(.photo-card--client-actions):focus-within .photo-icon-bar,
-  .client-event .photo-card:not(.photo-card--client-actions):has(.is-on) .photo-icon-bar {
-    opacity: 1;
+  .client-event .photo-client-action {
+    flex: 1 1 calc(50% - 5px);
+    min-width: 0;
+    padding: 7px 6px;
+    font-size: 0.58rem;
+    letter-spacing: 0.1em;
+  }
+
+  .client-event .photo-client-action--download.is-active {
+    flex-basis: 100%;
   }
 }
 

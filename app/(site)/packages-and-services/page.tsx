@@ -1,16 +1,19 @@
-import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
 import { serviceOfferings } from "../../content/services";
+import { pageMetadata } from "../../lib/seo/metadata";
+import { marketingPathForPackageSlug } from "../../lib/seo/package-marketing-links";
 import { publicCoverSrc, readCoverMap } from "../../lib/studio/site-covers";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: "Packages & Services | Dusk & Dawn Events",
-  description: "Wedding photography, cinematography, and celebration coverage by Dusk & Dawn Events.",
-};
+export const metadata = pageMetadata({
+  title: "Wedding Photography Packages & Services India | Dusk & Dawn Events",
+  description:
+    "Wedding photography, candid photography, cinematic films, pre-wedding and engagement packages. Explore services and enquire with Dusk & Dawn Events.",
+  path: "/packages-and-services",
+});
 
 export default async function PackagesAndServicesPage() {
   await connection();
@@ -38,8 +41,19 @@ export default async function PackagesAndServicesPage() {
               />
             </figure>
             <div className="services-card-copy">
-              <h2>{service.name}</h2>
+              <h2>
+                {marketingPathForPackageSlug(service.slug) ? (
+                  <Link href={marketingPathForPackageSlug(service.slug)!}>{service.name}</Link>
+                ) : (
+                  service.name
+                )}
+              </h2>
               <p>{service.description}</p>
+              {marketingPathForPackageSlug(service.slug) ? (
+                <Link className="services-enquire" href={marketingPathForPackageSlug(service.slug)!}>
+                  Learn more
+                </Link>
+              ) : null}
               <Link className="services-enquire" href={`/contact?service=${encodeURIComponent(service.slug)}`}>
                 Enquire
               </Link>

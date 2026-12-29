@@ -1,11 +1,14 @@
-import type { Metadata } from "next";
 import Image from "next/image";
+import Link from "next/link";
 import { ContactReveal } from "../../components/contact-reveal";
+import { pageMetadata } from "../../lib/seo/metadata";
 
-export const metadata: Metadata = {
-  title: "About | Dusk & Dawn Events",
-  description: "How Dusk & Dawn Events photographs and films a wedding day.",
-};
+export const metadata = pageMetadata({
+  title: "About Dusk & Dawn Events | Wedding Photographers India",
+  description:
+    "Meet Dusk & Dawn Events — wedding photographers and filmmakers documenting Indian celebrations with calm direction and honest storytelling across India.",
+  path: "/about",
+});
 
 export default function AboutPage() {
   return (
@@ -26,6 +29,13 @@ export default function AboutPage() {
         <h2 id="about-story">Our Love for Keeping the Day: The Story of Dusk &amp; Dawn Events</h2>
         <p>
           The work grew from sitting with families through the long hours of a wedding. The light changes. An elder tells the same story twice. A cousin finds the groom fixing his veshti and laughs. Those are the frames we keep. Whether the gathering is a few rooms or a full hall, we want the record to be warm, precise, and yours.
+        </p>
+        <p>
+          We travel across India for{" "}
+          <Link href="/wedding-photography">wedding photography</Link>,{" "}
+          <Link href="/wedding-videography">cinematic films</Link>, and{" "}
+          <Link href="/pre-wedding-photography">pre-wedding sessions</Link>.{" "}
+          <Link href="/contact">Tell us about your celebration</Link> when you are ready.
         </p>
       </section>
 

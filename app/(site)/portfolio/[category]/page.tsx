@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { FolioGallery } from "../../../components/folio-gallery";
 import { portfolioCategories } from "../../../content/site";
+import { pageMetadata } from "../../../lib/seo/metadata";
 import { resolveCategoryPhotos } from "../../../lib/studio/portfolio-gallery";
 import { publicCoverSrc, readCoverMap } from "../../../lib/studio/site-covers";
 
@@ -21,12 +22,19 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
   const { category } = await params;
   const match = portfolioCategories.find((item) => item.slug === category);
 
-  if (!match) return { title: "Portfolio | Dusk & Dawn Events" };
+  if (!match) {
+    return pageMetadata({
+      title: "Portfolio | Dusk & Dawn Events",
+      description: "Wedding and celebration photography portfolio by Dusk & Dawn Events.",
+      path: "/portfolio/pre-post-wedding",
+    });
+  }
 
-  return {
-    title: `${match.title} | Dusk & Dawn Events`,
-    description: `${match.label} photographs by Dusk & Dawn Events.`,
-  };
+  return pageMetadata({
+    title: `${match.title} | Wedding Portfolio | Dusk & Dawn Events`,
+    description: `${match.label} wedding and celebration photographs by Dusk & Dawn Events across India.`,
+    path: `/portfolio/${match.slug}`,
+  });
 }
 
 export default function PortfolioCategoryPage({ params }: CategoryPageProps) {

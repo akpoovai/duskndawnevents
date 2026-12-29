@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { ClientDownloadPermissionBar } from "../../../components/panel/download-permission-status";
 import { MediaGrid, type MediaRecord } from "../../../components/panel/media-grid";
 import { usePortalContext } from "../../../components/panel/portal";
+import "../events/[eventId]/gallery.css";
 
 type PhotoRow = {
   assetId: string;
@@ -103,7 +104,7 @@ export default function ClientSelectedPhotosPage() {
               />
               {gallery.notRequested.length > 0 && gallery.downloadPermissionStatus === "none" && (
                 <>
-                  <h3 className="panel-kicker">Selected for album</h3>
+                  <h3 className="panel-kicker">Selected</h3>
                   <p className="panel-status">Request download permission when you are ready for the studio to review these photographs.</p>
                   <MediaGrid items={toMedia(gallery.notRequested)} call={call} compactIcons />
                 </>

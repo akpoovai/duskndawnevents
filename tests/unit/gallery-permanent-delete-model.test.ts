@@ -8,6 +8,6 @@ describe("gallery permanent delete model", () => {
     expect(source).toMatch(/sharedAccount/);
     expect(source).toMatch(/removeExclusiveClientLogin/);
     expect(source).toMatch(/permanentlyDeleteGallery/);
-    expect(source).toMatch(/deleteOwnedEventData/);
+    expect(source).toMatch(/startGalleryDeletionJob/);
   });
 });

@@ -1,10 +1,11 @@
-import type { Metadata } from "next";
 import { PolicyDocument } from "../../components/policy-document";
+import { pageMetadata } from "../../lib/seo/metadata";
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: "Cancellation & Refund Policy | Dusk & Dawn Events",
   description: "How Dusk & Dawn Events handles a confirmed booking, cancellation, postponement, and the advance payment.",
-};
+  path: "/cancellation-refund-policy",
+});
 
 export default function CancellationRefundPage() {
   return (

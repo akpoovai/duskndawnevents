@@ -1,5 +1,7 @@
-import type { Metadata } from "next";
+import type { Viewport } from "next";
 import { Cormorant_Garamond, Inter, Lato, Spectral } from "next/font/google";
+import { rootSiteMetadata } from "./lib/seo/metadata";
+import { THEME_COLOR } from "./lib/seo/site-config";
 import "./globals.css";
 
 const display = Cormorant_Garamond({
@@ -31,15 +33,15 @@ const lato = Lato({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: "Dusk & Dawn Events",
-  applicationName: "Dusk & Dawn Events",
-  description: "Dusk & Dawn Events is a wedding photography and filmmaking studio in Aruppukkottai, Tamil Nadu.",
+export const metadata = rootSiteMetadata;
+
+export const viewport: Viewport = {
+  themeColor: THEME_COLOR,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${display.variable} ${spectral.variable} ${lato.variable} ${inter.variable} h-full antialiased`}>
+    <html lang="en-IN" className={`${display.variable} ${spectral.variable} ${lato.variable} ${inter.variable} h-full antialiased`}>
       <body className="min-h-full">{children}</body>
     </html>
   );

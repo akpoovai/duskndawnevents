@@ -4,6 +4,12 @@ const nextConfig: NextConfig = {
   distDir: process.env.DUSK_FIREBASE_MODE === "emulator" ? ".next-test" : ".next",
   async redirects() {
     return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www.duskndawnevents.com" }],
+        destination: "https://duskndawnevents.com/:path*",
+        permanent: true,
+      },
       { source: "/admin", destination: "/admin/create-gallery", permanent: false },
       { source: "/portfolio", destination: "/portfolio/pre-post-wedding", permanent: false },
     ];

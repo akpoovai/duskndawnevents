@@ -1,11 +1,12 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { PolicyDocument } from "../../components/policy-document";
+import { pageMetadata } from "../../lib/seo/metadata";
 
-export const metadata: Metadata = {
+export const metadata = pageMetadata({
   title: "Client Consent & Media Usage | Dusk & Dawn Events",
   description: "Separate consent for Dusk & Dawn Events to use selected wedding photographs and videos for promotion.",
-};
+  path: "/client-consent",
+});
 
 export default function ClientConsentPage() {
   return (
