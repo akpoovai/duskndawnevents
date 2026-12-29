@@ -103,9 +103,6 @@ export default function ClientsPage() {
           <p className="directory-lead">Manage your client database and relationships.</p>
         </div>
         <div className="directory-actions">
-          <Link className="directory-secondary" href="/admin/client-records">
-            Client Records
-          </Link>
           <button className="directory-primary" type="button" onClick={() => setShowCreate((value) => !value)}>
             {showCreate ? "Hide create form" : "Create Client"}
           </button>

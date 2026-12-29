@@ -13,7 +13,6 @@ const links = [
   ["Manage Clients", "/admin/manage-clients", "manage"],
   ["Download Requests", "/admin/download-requests", "records"],
   ["Clients", "/admin/clients", "clients"],
-  ["Client Records", "/admin/client-records", "records"],
   ["Enquiries", "/admin/enquiries", "enquiries"],
   ["Packages", "/admin/packages", "packages"],
   ["Portfolio Management", "/admin/portfolio-management", "portfolio"],
@@ -269,8 +268,10 @@ function Frame({ children }: { children: React.ReactNode }) {
         <div className="panel-topbar panel-topbar--desktop">
           <AdminNotificationBell />
         </div>
-        {logoutError ? <p className="panel-error" role="alert">{logoutError}</p> : null}
-        {children}
+        <div className="studio-legacy studio-legacy--root">
+          {logoutError ? <p className="panel-error" role="alert">{logoutError}</p> : null}
+          {children}
+        </div>
       </div>
     </div>
   );

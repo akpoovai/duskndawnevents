@@ -457,6 +457,7 @@ export default function ManageClientGalleryPage() {
           <MediaGrid
             items={media}
             call={call}
+            studioGallery
             staffPhotoManagement
             onReplaceFile={replacePhoto}
             onDelete={deletePhoto}

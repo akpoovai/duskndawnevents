@@ -1,13 +1,3 @@
-.panel-main:has(.cover-board) {
-  display: grid;
-  align-content: start;
-  min-height: 100vh;
-  padding-top: 32px;
-  background: #f5f2ec;
-  color: #202321;
-  font-family: var(--font-inter), Inter, sans-serif;
-}
-
 .cover-board {
   display: grid;
   gap: 28px;

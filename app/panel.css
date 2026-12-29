@@ -44,14 +44,18 @@
 
 .panel-shell {
   display: grid;
-  grid-template-columns: 260px 1fr;
-  min-height: 100vh;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  min-height: 100dvh;
+  background: #f5f2ec;
 }
 
 .panel-side {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 100%;
   padding: 28px 16px 20px;
   background: #202321;
   color: #f5f2ec;
@@ -221,12 +225,7 @@
   min-width: 0;
 }
 
-.panel-shell .panel-main h1 {
-  font-size: clamp(1.85rem, 2.8vw, 2.35rem);
-  font-weight: 700;
-  line-height: 1.12;
-  letter-spacing: -0.03em;
-}
+/* Admin headlines use studio-legacy.css */
 
 .panel-head {
   display: flex;
@@ -1799,6 +1798,7 @@
   .panel-shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+    min-height: 100dvh;
   }
 
   .panel-mobile-bar {
@@ -1871,8 +1871,12 @@
   }
 
   .panel-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
     padding: 16px clamp(14px, 3.5vw, 28px) max(40px, env(safe-area-inset-bottom));
-    overflow-y: visible;
+    overflow-x: hidden;
+    overflow-y: auto;
     height: auto;
     max-height: none;
   }
@@ -1949,20 +1953,22 @@
   .panel-shell {
     height: 100dvh;
     max-height: 100dvh;
+    min-height: 100dvh;
     overflow: hidden;
   }
 
   .panel-side {
     position: sticky;
     top: 0;
-    align-self: start;
-    height: 100dvh;
+    align-self: stretch;
+    min-height: 100dvh;
     max-height: 100dvh;
     overflow: hidden;
   }
 
   .panel-main {
-    height: 100dvh;
+    min-height: 0;
+    height: 100%;
     max-height: 100dvh;
     overflow-x: hidden;
     overflow-y: auto;

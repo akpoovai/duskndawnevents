@@ -1,6 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  fetchWithTimeout,
+  mapConcurrent,
+  previewBase64ToObjectUrl,
+  THUMBNAIL_FETCH_TIMEOUT_MS,
+} from "../../lib/gallery-thumb-load";
 import { measureThumbnailCssWidth, thumbnailPixelWidth } from "../../lib/gallery-thumbnail";
 import { lightboxPixelWidth } from "../../lib/lightbox-preview";
 import { usePortalContext } from "./portal";
@@ -106,6 +112,7 @@ export function MediaGrid({
   onFinal,
   subGalleries,
   staffPhotoManagement,
+  studioGallery,
   onReplaceFile,
 }: {
   items: MediaRecord[];
@@ -115,6 +122,8 @@ export function MediaGrid({
   compactIcons?: boolean;
   showSelectionBadges?: boolean;
   staffPhotoManagement?: boolean;
+  /** Spacious admin cards: clear gutters, filename + actions footer (not client overlay). */
+  studioGallery?: boolean;
   onSelect?: (assetId: string, selected: boolean) => Promise<void>;
   onFavourite?: (assetId: string, favourite: boolean) => Promise<void>;
   onDelete?: (assetId: string) => Promise<void>;
@@ -127,8 +136,10 @@ export function MediaGrid({
   const { user } = usePortalContext();
   const gridRef = useRef<HTMLDivElement | null>(null);
   const urlsRef = useRef<Record<string, string>>({});
+  const thumbRetriesRef = useRef<Record<string, number>>({});
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [urlErrors, setUrlErrors] = useState<Record<string, string>>({});
+  const [thumbReload, setThumbReload] = useState(0);
   const [open, setOpen] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<{ assetId: string; src: string } | null>(null);
   const [playback, setPlayback] = useState<{ assetId: string; src: string; error: string } | null>(null);
@@ -140,7 +151,7 @@ export function MediaGrid({
   const replaceTargetRef = useRef<string | null>(null);
   const shown = items.slice(0, visible);
   const iconBar = compactIcons || staffPhotoManagement;
-  const clientCompactOverlay = compactIcons && !staffPhotoManagement;
+  const clientCompactOverlay = compactIcons && !staffPhotoManagement && !studioGallery;
   const pageKey = shown.map((item) => `${item.assetId}:${item.contentType}`).join("|");
 
   const originalUrl = useCallback(
@@ -155,13 +166,23 @@ export function MediaGrid({
     async (assetId: string, width: number) => {
       if (!user) throw new Error("Sign in required.");
       const token = await user.getIdToken();
-      const response = await fetch(`/api/media/${assetId}?preview=1&w=${width}`, {
-        headers: { authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("preview");
+      const response = await fetchWithTimeout(
+        `/api/media/${assetId}?preview=1&w=${width}`,
+        { headers: { authorization: `Bearer ${token}` }, cache: "no-store" },
+        THUMBNAIL_FETCH_TIMEOUT_MS,
+      );
+      if (!response.ok) {
+        let message = "The photograph preview could not be created.";
+        try {
+          const data = (await response.json()) as { error?: unknown };
+          if (data?.error) message = String(data.error);
+        } catch {
+          // ignore non-JSON body
+        }
+        throw new Error(message);
+      }
       const type = response.headers.get("content-type") ?? "";
-      if (!type.startsWith("image/")) throw new Error("preview");
+      if (!type.startsWith("image/")) throw new Error("The photograph preview could not be created.");
       return response.blob();
     },
     [user],
@@ -171,10 +192,11 @@ export function MediaGrid({
     async (assetId: string, width: number) => {
       if (!user) throw new Error("Sign in required.");
       const token = await user.getIdToken();
-      const response = await fetch(`/api/media/${assetId}?poster=1&w=${width}`, {
-        headers: { authorization: `Bearer ${token}` },
-        cache: "no-store",
-      });
+      const response = await fetchWithTimeout(
+        `/api/media/${assetId}?poster=1&w=${width}`,
+        { headers: { authorization: `Bearer ${token}` }, cache: "no-store" },
+        THUMBNAIL_FETCH_TIMEOUT_MS,
+      );
       if (!response.ok) throw new Error("The video thumbnail could not be opened.");
       const type = response.headers.get("content-type") ?? "";
       if (!type.startsWith("image/")) throw new Error("The video thumbnail could not be opened.");
@@ -187,12 +209,16 @@ export function MediaGrid({
     async (assetIds: string[], width: number) => {
       if (!user) throw new Error("Sign in required.");
       const token = await user.getIdToken();
-      const response = await fetch("/api/media/previews", {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ assetIds, width }),
-      });
+      const response = await fetchWithTimeout(
+        "/api/media/previews",
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ assetIds, width }),
+        },
+        THUMBNAIL_FETCH_TIMEOUT_MS,
+      );
       if (!response.ok) throw new Error("preview");
       return (await response.json()) as {
         items?: { assetId: string; contentType?: string; preview?: string; error?: string }[];
@@ -201,7 +227,26 @@ export function MediaGrid({
     [user],
   );
 
+  const retryThumbnail = useCallback((assetId: string) => {
+    setUrls((current) => {
+      const previous = current[assetId];
+      if (previous?.startsWith("blob:")) URL.revokeObjectURL(previous);
+      const next = { ...current };
+      delete next[assetId];
+      urlsRef.current = next;
+      return next;
+    });
+    setUrlErrors((current) => {
+      const next = { ...current };
+      delete next[assetId];
+      return next;
+    });
+    thumbRetriesRef.current[assetId] = (thumbRetriesRef.current[assetId] ?? 0) + 1;
+    setThumbReload((value) => value + 1);
+  }, []);
+
   useEffect(() => {
+    if (!user) return;
     let cancelled = false;
     const page = pageKey
       ? pageKey.split("|").map((entry) => {
@@ -213,8 +258,24 @@ export function MediaGrid({
     if (missing.length === 0) return;
     const width = thumbnailPixelWidth(measureThumbnailCssWidth(gridRef.current), window.devicePixelRatio);
 
+    async function loadImageThumbnail(assetId: string, batched: Map<string, string>) {
+      const batchedUrl = batched.get(assetId);
+      if (batchedUrl) return { url: batchedUrl, error: "" };
+      try {
+        const blob = await previewBlob(assetId, width);
+        return { url: URL.createObjectURL(blob), error: "" };
+      } catch {
+        try {
+          return { url: await originalUrl(assetId), error: "" };
+        } catch (fallbackError) {
+          const message =
+            fallbackError instanceof Error && fallbackError.message ? fallbackError.message : "The photo could not be opened.";
+          return { url: "", error: message };
+        }
+      }
+    }
+
     async function loadMissing() {
-      const entries: (readonly [string, string, string])[] = [];
       const images = missing.filter((item) => !item.contentType.startsWith("video/"));
       const batched = new Map<string, string>();
       if (images.length > 0) {
@@ -224,10 +285,8 @@ export function MediaGrid({
             const payload = await previewBatch(chunk, width);
             for (const item of payload.items ?? []) {
               if (!item.preview || !item.contentType?.startsWith("image/")) continue;
-              const binary = atob(item.preview);
-              const bytes = new Uint8Array(binary.length);
-              for (let offset = 0; offset < binary.length; offset += 1) bytes[offset] = binary.charCodeAt(offset);
-              batched.set(item.assetId, URL.createObjectURL(new Blob([bytes], { type: item.contentType })));
+              const objectUrl = previewBase64ToObjectUrl(item.preview, item.contentType);
+              if (objectUrl) batched.set(item.assetId, objectUrl);
             }
           }
         } catch {
@@ -235,70 +294,70 @@ export function MediaGrid({
           batched.clear();
         }
       }
-      for (const item of missing) {
-        try {
-          if (item.contentType.startsWith("video/")) {
+
+      const loaded = await mapConcurrent(missing, 6, async (item) => {
+        if (item.contentType.startsWith("video/")) {
+          try {
             const blob = await posterBlob(item.assetId, width);
-            entries.push([item.assetId, URL.createObjectURL(blob), ""]);
-            continue;
+            return [item.assetId, URL.createObjectURL(blob), ""] as const;
+          } catch (error) {
+            const message = error instanceof Error && error.message ? error.message : "The video thumbnail could not be opened.";
+            return [item.assetId, "", message] as const;
           }
-          const batchedUrl = batched.get(item.assetId);
-          if (batchedUrl) {
-            entries.push([item.assetId, batchedUrl, ""]);
-            continue;
-          }
-          const blob = await previewBlob(item.assetId, width);
-          entries.push([item.assetId, URL.createObjectURL(blob), ""]);
-        } catch (error) {
-          if (!item.contentType.startsWith("video/")) {
-            try {
-              entries.push([item.assetId, await originalUrl(item.assetId), ""]);
-            } catch (fallbackError) {
-              const message =
-                fallbackError instanceof Error && fallbackError.message ? fallbackError.message : "The photo could not be opened.";
-              entries.push([item.assetId, "", message]);
-            }
-            continue;
-          }
-          const message = error instanceof Error && error.message ? error.message : "The video thumbnail could not be opened.";
-          entries.push([item.assetId, "", message]);
         }
-      }
+        const result = await loadImageThumbnail(item.assetId, batched);
+        return [item.assetId, result.url, result.error] as const;
+      });
+
       for (const url of batched.values()) {
-        if (!entries.some((entry) => entry[1] === url)) URL.revokeObjectURL(url);
+        if (!loaded.some((entry) => entry[1] === url)) URL.revokeObjectURL(url);
       }
-      return entries;
+      return loaded;
     }
 
-    loadMissing().then((entries) => {
-      if (cancelled) {
-        for (const [, url] of entries) {
-          if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-        }
-        return;
-      }
-      setUrls((current) => {
-        for (const [assetId, url] of Object.entries(current)) {
-          if (url.startsWith("blob:") && entries.some((entry) => entry[0] === assetId && entry[1] !== url)) {
-            URL.revokeObjectURL(url);
+    void loadMissing()
+      .then((entries) => {
+        if (cancelled) {
+          for (const [, url] of entries) {
+            if (url.startsWith("blob:")) URL.revokeObjectURL(url);
           }
+          return;
         }
-        const next = {
+        setUrls((current) => {
+          for (const [assetId, url] of Object.entries(current)) {
+            if (url.startsWith("blob:") && entries.some((entry) => entry[0] === assetId && entry[1] !== url)) {
+              URL.revokeObjectURL(url);
+            }
+          }
+          const next = {
+            ...current,
+            ...Object.fromEntries(entries.filter((entry) => entry[1]).map(([assetId, url]) => [assetId, url])),
+          };
+          urlsRef.current = next;
+          return next;
+        });
+        setUrlErrors((current) => {
+          const next = { ...current };
+          for (const [assetId, , message] of entries) {
+            if (message) next[assetId] = message;
+            else if (entries.some((entry) => entry[0] === assetId && entry[1])) delete next[assetId];
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setUrlErrors((current) => ({
           ...current,
-          ...Object.fromEntries(entries.filter((entry) => entry[1]).map(([assetId, url]) => [assetId, url])),
-        };
-        urlsRef.current = next;
-        return next;
+          ...Object.fromEntries(
+            missing.map((item) => [item.assetId, "The photograph preview could not be loaded. Try again."]),
+          ),
+        }));
       });
-      setUrlErrors((current) => ({
-        ...current,
-        ...Object.fromEntries(entries.filter((entry) => entry[2]).map(([assetId, , message]) => [assetId, message])),
-      }));
-    });
     return () => {
       cancelled = true;
     };
-  }, [pageKey, originalUrl, previewBlob, posterBlob, previewBatch]);
+  }, [pageKey, user, thumbReload, originalUrl, previewBlob, posterBlob, previewBatch]);
 
   useEffect(() => {
     urlsRef.current = urls;
@@ -420,39 +479,58 @@ export function MediaGrid({
           }}
         />
       )}
-      <div className="photo-grid" ref={gridRef}>
+      <div className={`photo-grid${studioGallery ? " photo-grid--studio" : ""}`} ref={gridRef}>
         {shown.map((item, index) => (
           <article
-            className={`photo-card${iconBar ? " photo-card--icons" : ""}${staffPhotoManagement ? " photo-card--staff-manage" : ""}${clientCompactOverlay ? " photo-card--client-actions" : ""}`}
+            className={`photo-card${iconBar && !studioGallery ? " photo-card--icons" : ""}${staffPhotoManagement ? " photo-card--staff-manage" : ""}${studioGallery ? " photo-card--studio" : ""}${clientCompactOverlay ? " photo-card--client-actions" : ""}`}
             key={item.assetId}
           >
             <div
               className={
-                staffPhotoManagement || clientCompactOverlay
-                  ? `photo-card-media${clientCompactOverlay ? " photo-card-media--client" : ""}`
+                studioGallery || staffPhotoManagement || clientCompactOverlay
+                  ? `photo-card-media${clientCompactOverlay ? " photo-card-media--client" : ""}${studioGallery ? " photo-card-media--studio" : ""}`
                   : undefined
               }
             >
-              <button onClick={() => setOpen(index)} aria-label={`Open ${item.filename}`}>
+              <button
+                type="button"
+                className="photo-card-open"
+                onClick={() => !urlErrors[item.assetId] && urls[item.assetId] && setOpen(index)}
+                aria-label={`Open ${item.filename}`}
+                disabled={!urls[item.assetId]}
+              >
                 {urls[item.assetId] ? (
                   <img
                     src={urls[item.assetId]}
-                    alt={item.filename}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
                     onError={() => {
-                      if (item.contentType.startsWith("video/") || !urls[item.assetId]?.startsWith("blob:")) return;
-                      originalUrl(item.assetId)
-                        .then((url) => {
-                          setUrls((current) => {
-                            const previous = current[item.assetId];
-                            if (previous?.startsWith("blob:")) URL.revokeObjectURL(previous);
-                            return { ...current, [item.assetId]: url };
-                          });
-                        })
-                        .catch(() => undefined);
+                      const attempts = thumbRetriesRef.current[item.assetId] ?? 0;
+                      if (attempts >= 3) {
+                        setUrlErrors((current) => ({
+                          ...current,
+                          [item.assetId]: "The photograph could not be displayed. Try again.",
+                        }));
+                        return;
+                      }
+                      retryThumbnail(item.assetId);
                     }}
                   />
                 ) : urlErrors[item.assetId] ? (
-                  <span className="panel-error">{urlErrors[item.assetId]}</span>
+                  <span className="photo-thumb-fallback" role="status">
+                    <span className="panel-error">{urlErrors[item.assetId]}</span>
+                    <button
+                      type="button"
+                      className="panel-button-quiet photo-thumb-retry"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        retryThumbnail(item.assetId);
+                      }}
+                    >
+                      Try again
+                    </button>
+                  </span>
                 ) : (
                   <span className="panel-status">Loading</span>
                 )}
@@ -471,40 +549,6 @@ export function MediaGrid({
                   </div>
                 )}
               </button>
-              {staffPhotoManagement && (onReplaceFile || onDelete) ? (
-                <div className="photo-icon-bar photo-icon-bar--overlay" role="toolbar" aria-label={`Actions for ${item.filename}`}>
-                  {onReplaceFile && item.contentType.startsWith("image/") && (
-                    <button
-                      type="button"
-                      className="photo-icon photo-icon--replace"
-                      disabled={busy === item.assetId}
-                      title="Replace photograph"
-                      aria-label="Replace photograph"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        openReplacePicker(item.assetId);
-                      }}
-                    >
-                      <ReplaceGlyph />
-                    </button>
-                  )}
-                  {onDelete && (
-                    <button
-                      type="button"
-                      className="photo-icon photo-icon--delete"
-                      disabled={busy === item.assetId}
-                      title="Delete photograph"
-                      aria-label="Delete photograph"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setPendingDelete(item);
-                      }}
-                    >
-                      <TrashGlyph />
-                    </button>
-                  )}
-                </div>
-              ) : null}
               {clientCompactOverlay ? (
                 <div className="photo-icon-bar photo-icon-bar--overlay photo-icon-bar--client" role="toolbar" aria-label={`Actions for ${item.filename}`}>
                   {onFavourite && (item.contentType.startsWith("image/") || item.contentType.startsWith("video/")) && (
@@ -557,6 +601,79 @@ export function MediaGrid({
                 </div>
               ) : null}
             </div>
+            {staffPhotoManagement ? (
+              <footer className="photo-card-footer photo-card-footer--staff">
+                <strong className="photo-card-filename">{item.filename}</strong>
+                {item.contentType.startsWith("video/") ? (
+                  <span className="photo-card-kind">Video</span>
+                ) : null}
+                {(onReplaceFile || onDelete) && (
+                  <div className="photo-card-toolbar photo-card-toolbar--icons" role="toolbar" aria-label={`Actions for ${item.filename}`}>
+                    {onReplaceFile && item.contentType.startsWith("image/") && (
+                      <button
+                        type="button"
+                        className="photo-icon photo-icon--replace"
+                        disabled={busy === item.assetId}
+                        title="Replace photograph"
+                        aria-label="Replace photograph"
+                        onClick={() => openReplacePicker(item.assetId)}
+                      >
+                        <ReplaceGlyph />
+                      </button>
+                    )}
+                    {onDelete && (
+                      <button
+                        type="button"
+                        className="photo-icon photo-icon--delete"
+                        disabled={busy === item.assetId}
+                        title="Delete photograph"
+                        aria-label="Delete photograph"
+                        onClick={() => setPendingDelete(item)}
+                      >
+                        <TrashGlyph />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </footer>
+            ) : null}
+            {studioGallery && !staffPhotoManagement ? (
+              <footer className="photo-card-footer photo-card-footer--studio">
+                <strong className="photo-card-filename">{item.filename}</strong>
+                {item.contentType.startsWith("video/") ? (
+                  <span className="photo-card-kind">Video</span>
+                ) : null}
+                {(onMove && subGalleries) || onDelete ? (
+                  <div className="photo-card-toolbar" role="toolbar" aria-label={`Actions for ${item.filename}`}>
+                    {onMove && subGalleries ? (
+                      <label className="photo-card-move">
+                        <span className="photo-card-move-label">Move to folder</span>
+                        <select
+                          value={item.subGalleryId ?? "main"}
+                          onChange={(e) => onMove(item.assetId, e.target.value)}
+                          aria-label={`Move ${item.filename} to folder`}
+                        >
+                          {subGalleries.map((folder) => (
+                            <option key={folder.id} value={folder.id}>
+                              {folder.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                    {onDelete ? (
+                      <button
+                        type="button"
+                        className="panel-button-quiet photo-card-delete"
+                        onClick={() => setPendingDelete(item)}
+                      >
+                        Delete
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </footer>
+            ) : null}
             {downloadErrors[item.assetId] ? (
               <p className="photo-download-error panel-error" role="alert">
                 {downloadErrors[item.assetId]}
@@ -643,7 +760,7 @@ export function MediaGrid({
                   </button>
                 )}
               </div>
-            ) : !staffPhotoManagement ? (
+            ) : !staffPhotoManagement && !studioGallery ? (
               <>
                 {item.favourite && <span className="selected-mark">♥</span>}
                 {item.selected && <span className="selected-mark">Selected</span>}

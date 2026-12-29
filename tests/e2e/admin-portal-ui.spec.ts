@@ -198,12 +198,8 @@ test("a failed photo stays visible and a storage failure does not discard the re
   expect(pageErrors).toEqual([]);
 });
 
-test("staff can open the gallery and records without owner-only controls", async ({ page }) => {
+test("staff can open the gallery without owner-only controls", async ({ page }) => {
   await signIn(page, "/admin/login", staffEmail, password, "SIGN IN", /\/admin\/create-gallery$/);
-  await page.goto("/admin/client-records");
-  await expect(page.locator(".archive-count")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Clear every record" })).toHaveCount(0);
-
   await page.goto(`/admin/manage-clients/${clientId}/events/${eventId}`);
   await expect(page.getByText("fail-portal-ui.jpg")).toBeVisible();
   await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);

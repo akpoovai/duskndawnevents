@@ -111,6 +111,7 @@ export default function EventDetailPage() {
         <MediaGrid
           items={folderMedia}
           call={call}
+          studioGallery
           subGalleries={subGalleries}
           onMove={async (assetId, subGalleryId) => {
             await call(`/api/admin/events/${event.id}/media/${assetId}`, { method: "PATCH", body: JSON.stringify({ subGalleryId }) });
