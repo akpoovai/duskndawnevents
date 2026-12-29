@@ -539,6 +539,7 @@ button.nav-link {
   font-weight: 300;
   letter-spacing: -0.01em;
   line-height: 1.1;
+  text-wrap: balance;
 }
 
 .hero-copy p,
@@ -551,8 +552,10 @@ button.nav-link {
 .hero-copy p {
   margin: 19px 0 0;
   color: #fff;
+  font-family: var(--font-spectral), Georgia, serif;
   font-size: clamp(0.68rem, 1.09vw, 0.981rem);
   line-height: 1.5;
+  text-wrap: balance;
 }
 
 /* Shared type */
@@ -1396,7 +1399,7 @@ h2,
 
 @media (min-width: 768px) {
   .hero-copy h1 {
-    white-space: nowrap;
+    white-space: normal;
   }
 }
 

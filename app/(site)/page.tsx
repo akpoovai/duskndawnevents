@@ -1,12 +1,12 @@
-import {
-  AboutSection,
-  InstagramSection,
-  TestimonialsSection,
-  WorksSection,
-} from "../components/home-sections";
+import dynamic from "next/dynamic";
+import { AboutSection, InstagramSection, WorksSection } from "../components/home-sections";
 import { HeroSlider } from "../components/hero-slider";
-import { SeoCoverageSection, SeoServicesSection, SeoWhySection } from "../components/seo-home-sections";
 import { pageMetadata } from "../lib/seo/metadata";
+
+const TestimonialsSection = dynamic(
+  () => import("../components/home-sections").then((mod) => ({ default: mod.TestimonialsSection })),
+  { loading: () => null },
+);
 
 export const metadata = pageMetadata({
   title: "Dusk & Dawn Events | Wedding Photography & Cinematic Films India",
@@ -21,10 +21,7 @@ export default function Home() {
       <main className="home">
         <HeroSlider />
         <AboutSection />
-        <SeoServicesSection />
         <WorksSection showCta />
-        <SeoCoverageSection />
-        <SeoWhySection />
         <TestimonialsSection />
       </main>
       <InstagramSection />

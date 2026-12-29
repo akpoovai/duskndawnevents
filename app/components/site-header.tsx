@@ -81,7 +81,14 @@ export function SiteHeader() {
           {logo.src ? (
             // The client logo will replace this temporary monogram.
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={logo.src} alt="" width={logo.width} height={logo.height} />
+            <img
+              src={logo.src}
+              alt=""
+              width={logo.width}
+              height={logo.height}
+              decoding="async"
+              fetchPriority="high"
+            />
           ) : (
             <>
               <span className="logo-mark">{logo.monogram}</span>

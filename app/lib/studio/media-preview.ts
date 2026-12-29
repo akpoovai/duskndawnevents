@@ -6,8 +6,14 @@ import { ForbiddenError } from "../auth-server";
 import { adminDb } from "../firebase-admin";
 import { clampThumbnailWidth, parsePreviewWidth } from "../gallery-thumbnail";
 import { assertClientGalleryUnlocked, currentSession, PlatformError, readJson } from "../platform";
+import { mapConcurrent } from "../gallery-thumb-load";
 import { getR2BucketName, r2Client, r2IsDisabled } from "../r2";
 import { isMissingStorageObject } from "../r2-delete";
+import {
+  previewRenderCacheKey,
+  readCachedPreview,
+  writeCachedPreview,
+} from "./preview-render-cache";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -38,7 +44,25 @@ async function previewSource(request: Request, assetId: string) {
   if (session.role !== "client" && session.role !== "staff" && session.role !== "owner") {
     throw new ForbiddenError("This account does not have portal access.");
   }
-  return { key, contentType };
+  const updatedAt = asset.data()?.updatedAt;
+  const revision = typeof updatedAt === "number" && Number.isFinite(updatedAt) ? String(updatedAt) : key;
+  return { key, contentType, revision };
+}
+
+async function buildPreviewResponse(key: string, contentType: string, width: number, revision: string) {
+  const cacheKey = previewRenderCacheKey(key, width, revision);
+  const cached = readCachedPreview(cacheKey);
+  if (cached) {
+    return {
+      body: cached.body,
+      contentType: cached.contentType,
+      fallback: cached.fallback === true,
+    };
+  }
+  const original = await readOriginal(key);
+  const preview = await resizedPreview(original, width, contentType);
+  writeCachedPreview(cacheKey, preview);
+  return preview;
 }
 
 async function readOriginal(key: string) {
@@ -96,8 +120,7 @@ async function resizedPreview(original: Buffer | null, width: number, contentTyp
 export async function mediaPreview(request: Request, assetId: string) {
   const width = parsePreviewWidth(new URL(request.url).searchParams.get("w"));
   const source = await previewSource(request, assetId);
-  const original = await readOriginal(source.key);
-  const preview = await resizedPreview(original, width, source.contentType);
+  const preview = await buildPreviewResponse(source.key, source.contentType, width, source.revision);
   return new Response(new Uint8Array(preview.body), {
     status: 200,
     headers: {
@@ -192,32 +215,35 @@ export async function mediaPreviewBatch(request: Request) {
       )
     : [];
 
-  for (const [index, item] of authorized.entries()) {
-    const asset = assetSnaps[index];
-    const key = asset?.data()?.key;
-    const contentType = String(asset?.data()?.contentType ?? "");
-    if (!asset?.exists || asset.data()?.status !== "completed" || typeof key !== "string") {
-      items.push(missingPreview(item.assetId));
-      continue;
-    }
-    if (!contentType.startsWith("image/")) {
-      items.push({ assetId: item.assetId, error: "This file cannot be previewed as a photograph." });
-      continue;
-    }
-    try {
-      const original = await readOriginal(key);
-      const preview = await resizedPreview(original, width, contentType);
-      items.push({
-        assetId: item.assetId,
-        contentType: preview.contentType,
-        preview: Buffer.from(preview.body).toString("base64"),
-        fallback: preview.fallback === true,
-      });
-    } catch (error) {
-      const message = error instanceof PlatformError ? error.message : "The photograph preview could not be created.";
-      items.push({ assetId: item.assetId, error: message });
-    }
-  }
+  const batchRows = await mapConcurrent(
+    authorized.map((item, index) => ({ item, asset: assetSnaps[index] })),
+    4,
+    async ({ item, asset }) => {
+      const key = asset?.data()?.key;
+      const contentType = String(asset?.data()?.contentType ?? "");
+      if (!asset?.exists || asset.data()?.status !== "completed" || typeof key !== "string") {
+        return missingPreview(item.assetId);
+      }
+      if (!contentType.startsWith("image/")) {
+        return { assetId: item.assetId, error: "This file cannot be previewed as a photograph." } satisfies PreviewBatchItem;
+      }
+      const updatedAt = asset.data()?.updatedAt;
+      const revision = typeof updatedAt === "number" && Number.isFinite(updatedAt) ? String(updatedAt) : key;
+      try {
+        const preview = await buildPreviewResponse(key, contentType, width, revision);
+        return {
+          assetId: item.assetId,
+          contentType: preview.contentType,
+          preview: Buffer.from(preview.body).toString("base64"),
+          fallback: preview.fallback === true,
+        } satisfies PreviewBatchItem;
+      } catch (error) {
+        const message = error instanceof PlatformError ? error.message : "The photograph preview could not be created.";
+        return { assetId: item.assetId, error: message } satisfies PreviewBatchItem;
+      }
+    },
+  );
+  items.push(...batchRows);
 
   const order = new Map(assetIds.map((assetId, index) => [assetId, index]));
   items.sort((a, b) => (order.get(a.assetId) ?? 0) - (order.get(b.assetId) ?? 0));

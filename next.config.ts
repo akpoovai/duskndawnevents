@@ -21,7 +21,7 @@ const nextConfig: NextConfig = {
         headers: [
           {
             key: "Cache-Control",
-            value: "public, max-age=0, must-revalidate",
+            value: "public, max-age=3600, stale-while-revalidate=604800",
           },
         ],
       },
@@ -48,6 +48,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   images: {
+    formats: ["image/avif", "image/webp"],
+    deviceSizes: [640, 750, 828, 1080, 1200, 1440, 1920],
+    imageSizes: [96, 128, 256, 384, 480],
+    minimumCacheTTL: 86_400,
     remotePatterns: [
       { protocol: "https", hostname: "**.cdninstagram.com", pathname: "/**" },
       { protocol: "https", hostname: "**.fbcdn.net", pathname: "/**" },

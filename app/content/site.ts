@@ -35,8 +35,8 @@ export const logo = {
 };
 
 export const hero = {
-  headline: "Wedding Photography & Cinematic Films Across India",
-  subtitle: "Every love has a story — we capture it forever",
+  headline: "Every Love Has a Story.",
+  subtitle: "WE CAPTURE IT FOREVER",
   autoplayMs: 4000,
   transitionMs: 600,
 };

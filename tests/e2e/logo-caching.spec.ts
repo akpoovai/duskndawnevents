@@ -37,14 +37,14 @@ test("the versioned logo is cached immutably and replaceable images revalidate",
   expect(original.status()).toBe(200);
   expect(original.headers()["content-type"]).toContain("image/png");
   expect(Number(original.headers()["content-length"])).toBe(181282);
-  expect(original.headers()["cache-control"]).toBe("public, max-age=0, must-revalidate");
+  expect(original.headers()["cache-control"]).toContain("stale-while-revalidate");
   expect(original.headers()["cache-control"]).not.toContain("immutable");
 
   const hero = await request.get("/images/client-hero/Hero-1.jpg");
   expect(hero.status()).toBe(200);
   expect(hero.headers()["content-type"]).toContain("image/jpeg");
   expect(Number(hero.headers()["content-length"])).toBe(12871445);
-  expect(hero.headers()["cache-control"]).toBe("public, max-age=0, must-revalidate");
+  expect(hero.headers()["cache-control"]).toContain("stale-while-revalidate");
   expect(hero.headers()["cache-control"]).not.toContain("immutable");
 });
 
@@ -54,6 +54,6 @@ test("an updated replaceable image is not marked immutable", async ({ request })
     headers: { "If-None-Match": first.headers().etag ?? "" },
   });
   expect([200, 304]).toContain(second.status());
-  expect(first.headers()["cache-control"]).toContain("must-revalidate");
+  expect(first.headers()["cache-control"]).toContain("stale-while-revalidate");
   expect(first.headers()["etag"]).toBeTruthy();
 });
